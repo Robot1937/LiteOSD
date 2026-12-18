@@ -1,134 +1,251 @@
-# 轻量 OSD（LiteOSD）
+# LiteOSD 🖥️
+> 轻量级 OSD 指示器 + 性能模式调度 · 神舟 / 联想双平台 · 单 exe · 零依赖
 
-Windows 托盘小工具，纯 Win32 API + GDI+ 实现，零第三方依赖，单个 exe 约 600 KB：
+[![Rust](https://img.shields.io/badge/Rust-1.100-000000?logo=rust)]() [![Windows](https://img.shields.io/badge/Windows-10%2F11-0078D6?logo=windows)]() [![Win32](https://img.shields.io/badge/Win32-Pure%20API-5C2D91)]() [![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)]() [![Size](https://img.shields.io/badge/exe-~570%20KB-orange)]() [![License](https://img.shields.io/badge/license-MIT-blue)]()
 
-1. **锁定键 OSD**：按 Caps Lock / Num Lock 时在屏幕底部居中弹出圆角半透明提示，替代神舟自带 ControlCenterOSD 的慢速提示（自带 OSD 走 EC/MCU 通信，延迟 2–3 秒）。
-2. **性能模式调度**：类似 Lenovo Legion Toolkit 的电源模式切换，**自动识别平台**，同一份 exe / 安装包在神舟和联想笔记本上都能用：
-   - 神舟电脑（EC 端口驱动）：办公 / 游戏 / 狂暴，另含 **独显直连** 与 **超频模式** 开关
-   - 联想电脑（WMI `LENOVO_GAMEZONE_DATA`）：安静 / 均衡 / 性能
+## 📋 项目简介
 
-## 平台与功能
+神舟自带 ControlCenterOSD 走 EC/MCU 通信，按 Caps Lock 要等 2–3 秒才弹提示；而 Lenovo Legion Toolkit（LLT）的模式切换又被绑死在联想硬件上。**LiteOSD 用纯 Win32 API + GDI+ 把这两件事合成一个 ~570 KB 的绿色小工具**：
 
-### 神舟电脑（检测到 `\\.\ReadAndWritePort` 时）
+- 按 **Caps Lock / Num Lock** 在屏幕底部居中弹出圆角半透明提示，即时响应
+- **性能模式调度**：自动识别平台，同一份 exe / 安装包在神舟和联想笔记本上都能用
+  - 神舟电脑（EC 端口驱动）：办公 / 游戏 / 狂暴 + **独显直连** + **超频模式** + **极客模式**
+  - 联想电脑（WMI `LENOVO_GAMEZONE_DATA`）：安静 / 均衡 / 性能 / 极客
+- 不依赖任何第三方 crate（`Cargo.lock` 无外部包），不用装运行库，开机自启常驻托盘
 
-对应神舟 Control Center 的「系统模式」与系统设置：
+> **当前进度**：v1.4.1 ✅ | 神舟侧 6 项功能全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB
 
-| 项目 | 值 | OSD / 说明 |
-| --- | --- | --- |
-| 办公模式 | EC 1 | 蓝色「办」/ 安静省电 |
-| 游戏模式 | EC 2 | 橙色「游」/ 均衡性能 |
-| 狂暴模式 | EC 3 | 红色「狂」/ 满血性能；不受电源状态限制（v1.4.1 起，电池下也会尝试写入，是否被 EC 固件接受以回读校验为准） |
-| 独显直连 | UEFI 变量 `SaSetup` `[0xB1]=1` | 切换后**重启生效**；关闭即混合输出（`[0xB1]=0`） |
-| 超频模式 | NVAPI Pstates20：核心 +100MHz、显存 +400MHz | 类似 CC 的「超频模式」开关 |
-| 极客模式 | 狂暴 + 风扇全速 + 超频 | 紫色「极」/ 全速释放；一键极致性能释放，同样不受电源状态限制 |
+## ✨ 核心功能
 
-- **性能模式**：常驻；每 2 秒读一次 EC，外部变化（硬件按键 / Control Center）也会弹 OSD；记住上次选择，启动时若与当前不同自动切回。
-- **独显直连**：写入 UEFI 变量（GUID `{72C5E28C-7783-43A1-8767-FAD73FCCAFA4}`，变量名 `SaSetup`，字节 `[0xB1]` 1=独显直连 0=混合，`[0xB7]` 清 0），**需要管理员权限**——程序通过 UAC 弹窗（若系统关闭了 UAC 提示则静默）以管理员身份重新启动自身执行写入；写入后 OSD 提示「需重启」，不会自动重启电脑。未提权时状态用显示适配器推断（只有 NVIDIA 驱动显示 = 独显直连，出现 Intel/AMD 核显 = 混合）。
-- **超频模式**：加载 `nvapi64.dll`，`GetPstates20` 读状态（无需管理员），`SetPstates20` 写入（需要管理员，同样走提权辅助进程）。重启后偏移会丢失：若上次为开启，程序启动时会静默尝试提权自动恢复。
-- **极客模式**：参考 LLT 极客（GodMode）思路做的「全都要」组合键——一键同时打开 EC 狂暴模式 + EC 风扇全速（命令 14/15，状态查询 16）+ NVIDIA 超频。不做电源适配器门控（电池下也能开启；若 EC 固件拒绝狂暴写入，回读校验不过会提示切换失败并回滚）。勾选状态 = 当前是否「狂暴 + 风扇全速 + 超频」三者同时成立（被外部改动也会实时反映）。关闭极客 = 风扇恢复正常 + 关闭超频（性能档位保持狂暴）；切到办公/游戏或手动关闭超频时，也会顺带把风扇全速关掉。重启后与性能模式/超频一样会自动恢复整套极客配置（`LastFanFull`）。
-
-### 联想电脑（未检测到神舟 EC 且 WMI 存在 `LENOVO_GAMEZONE_DATA` 时）
-
-与 Lenovo Legion Toolkit 相同的 WMI 接口（`root\WMI`）：
-
-| 模式 | SmartFanMode 值 | OSD |
-| --- | --- | --- |
-| 安静模式 | 1 | 蓝色「静」/ 低噪省电 |
-| 均衡模式 | 2 | 橙色「衡」/ 智能均衡 |
-| 性能模式 | 3 | 红色「性」/ 满血释放；电池供电时不可选（与 LLT 一致） |
-| 极客模式 | 4 | 紫色「极」/ 自定义释放；即 LLT 的 GodMode（自定义模式）槽位，电池供电时不可选（与 LLT 一致） |
-
-- 支持 `GetSmartFanMode` / `SetSmartFanMode(Data)` / `IsSupportSmartFan`，并包含 LLT 的安静→性能过渡规避（先切均衡等 500ms 再切性能）。
-- 说明：LLT 的极客（GodMode）在切到模式 4 之后还会额外写入自定义风扇曲线与 CPU/GPU 功耗参数（依赖机型能力数据），本程序只做 EC 模式切换——极客模式的风扇/功耗行为沿用 EC 中现有的自定义配置（默认值或此前由 LLT 写入的配置）。
-- 外部变化由 2 秒轮询同步并弹 OSD；记住上次选择并在启动时恢复。
-- 未做 LLT 的 Windows 电源计划 / 电源模式联动，仅切换硬件模式。
+| # | 域 | 关键能力 |
+|---|---|---|
+| ① | ⌨️ 锁定键 OSD | Caps Lock / Num Lock 即时提示 · 开=绿色键帽 / 关=灰色键帽 · 淡入上滑 + 停留 + 淡出 · 不改焦点、鼠标可穿透 · 高 DPI 自适应 |
+| ② | 🎮 神舟性能模式 | 办公 / 游戏 / 狂暴（EC 命令 17 读、写端口切）· 外部变化 2s 轮询同步 · 记住上次选择开机恢复 |
+| ③ | 🖥️ 神舟独显直连 | 读写 UEFI 变量 `SaSetup`（`[0xB1]` 1=独显 0=混合）· 切换后 OSD 提示需重启 · 未提权时用显示适配器推断状态 |
+| ④ | ⚡ 神舟超频模式 | NVAPI `SetPstates20`：核心 +100 MHz / 显存 +400 MHz · 重启自动恢复 |
+| ⑤ | 🚀 神舟极客模式 | 一键 **狂暴 + 风扇全速（EC 14/15/16）+ 超频** 极致性能释放 · 勾选态按实际硬件状态实时计算 |
+| ⑥ | 💻 联想性能模式 | 安静 / 均衡 / 性能 / 极客（`GetSmartFanMode` / `SetSmartFanMode`）· 含 LLT 的安静→性能过渡规避 |
+| ⑦ | 🧰 托盘与菜单 | 「神舟电脑性能模式」「联想电脑性能模式」两个独立顶级子菜单 · 不支持的一方置灰 · 开机自启勾选 · 单实例 |
+| ⑧ | ⌨️ 全局热键 | `Ctrl+Alt+Q` 循环切换当前平台模式（神舟：办公→游戏→狂暴→办公；联想：安静→均衡→性能→安静）|
+| ⑨ | 💾 状态持久化 | `HKCU\Software\LiteOSD`：`LastHaseeMode` / `LastLenovoMode` / `LastOc` / `LastFanFull`，开机自动恢复 |
 
 ### 托盘菜单布局
 
-右键托盘图标会直接看到两个互相独立的顶级子菜单：
+```text
+神舟电脑性能模式   Ctrl+Alt+Q 循环切换 >
+├── 办公模式 / 游戏模式 / 狂暴模式
+├──────────
+├── 独显直连        切换后需重启
+├── 超频模式
+├──────────
+└── 极客模式        狂暴 + 风扇全速 + 超频
+联想电脑性能模式 >            ← 在神舟机器上整项置灰
+├── 安静模式 / 均衡模式 / 性能模式
+└── 极客模式
+──────────
+✓ 开机自启
+──────────
+退出
+```
 
-- **神舟电脑性能模式**：办公 / 游戏 / 狂暴 + 独显直连 + 超频模式 + 极客模式（当前机器不支持神舟硬件时置灰）
-- **联想电脑性能模式**：安静 / 均衡 / 性能 / 极客模式（当前机器不支持联想硬件时置灰）
+- 左键单击托盘图标：预览当前 Caps Lock 状态
+- 两种平台都可用时两个子菜单同时可用；真实机器只会命中其一（能访问神舟 EC 驱动 → 神舟；否则探测联想 WMI）
 
-Ctrl+Alt+Q 循环切换作用于当前检测到的平台。
+### 平台功能明细
 
-## 交互
+#### 神舟电脑（检测到 `\\.\ReadAndWritePort` 时）
 
-- 托盘右键 →「神舟电脑性能模式」/「联想电脑性能模式」两个独立子菜单（当前模式带勾选）；或全局热键 **Ctrl+Alt+Q** 循环切换（神舟：办公→游戏→狂暴→办公；联想：安静→均衡→性能→安静，未接电源跳过性能）。
-- 左键单击托盘图标：预览当前 Caps Lock 状态。
-- 菜单含「开机自启」（勾选即当前状态）与「退出」；单实例运行。
-- 托盘图标为蓝底白色 A。Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显。
+对应神舟 Control Center 的「系统模式」与系统设置：
 
-## 资源占用（实测 2560×1440 @150%，神舟平台）
+| 功能 | 实现 / 值 | 说明 |
+| --- | --- | --- |
+| 办公模式 | EC 1 | 蓝色「办」/ 安静省电 |
+| 游戏模式 | EC 2 | 橙色「游」/ 均衡性能 |
+| 狂暴模式 | EC 3 | 红色「狂」/ 满血性能；**不受电源适配器限制**（电池下也会尝试写入，是否被 EC 固件接受以回读校验为准）|
+| 独显直连 | UEFI `SaSetup` `[0xB1]=1`、`[0xB7]=0` | 切换后**重启生效**；关闭即混合输出。写入需管理员（提权辅助进程），OSD 提示「需重启」但不自动重启 |
+| 超频模式 | NVAPI Pstates20 | 开启：核心 +100 MHz、显存 +400 MHz；关闭：归零。写入需管理员，重启自动恢复 |
+| 极客模式 | 狂暴 + 风扇全速 + 超频 | 紫色「极」/ 全速释放；一键全开。关闭极客 = 风扇恢复正常 + 关闭超频（档位保持狂暴）；切到办公/游戏或手动关超频也会顺带关掉风扇全速 |
+
+- **性能模式**：每 2 秒读一次 EC，硬件按键 / Control Center 等外部改动也会弹 OSD 同步；记住上次选择，启动时自动切回
+- **极客模式勾选状态** = 当前是否「狂暴 + 风扇全速 + 超频」三者同时成立，实时反映硬件而非软件记忆
+
+#### 联想电脑（未检测到神舟 EC 且 WMI 存在 `LENOVO_GAMEZONE_DATA` 时）
+
+与 LLT 完全相同的 WMI 接口（`root\WMI` → `LENOVO_GAMEZONE_DATA`）：
+
+| 模式 | SmartFanMode 值 | OSD | 说明 |
+| --- | --- | --- | --- |
+| 安静模式 | 1 | 蓝色「静」/ 低噪省电 | |
+| 均衡模式 | 2 | 橙色「衡」/ 智能均衡 | |
+| 性能模式 | 3 | 红色「性」/ 满血释放 | 电池供电时不可选（与 LLT 一致）|
+| 极客模式 | 4 | 紫色「极」/ 自定义释放 | 即 LLT 的 GodMode（自定义模式）槽位，电池供电时不可选（与 LLT 一致）|
+
+- 支持 `GetSmartFanMode` / `SetSmartFanMode(Data)` / `IsSupportSmartFan`，含 LLT 的安静→性能过渡规避（先切均衡等 500 ms 再切性能）
+- ⚠️ 说明：LLT 的 GodMode 在模式 4 之后还会额外写入自定义风扇曲线与 CPU/GPU 功耗参数（依赖机型能力数据），本程序只做 EC 模式切换——极客模式的风扇/功耗行为沿用 EC 中已有的自定义配置（默认值或此前由 LLT 写入的配置）
+- ⚠️ 联想分支未在联想真机上验证（开发机为神舟）；WMI 调用链路已用同代码路径的 `StdRegProv` 自检测试通过
+
+## ⚡ 资源占用
+
+实测环境：2560×1440 @150%，神舟 HBE6S（iGPU/RTX 4070 Laptop），v1.4.1 安装版：
 
 | 项目 | 数值 |
 | --- | --- |
-| 空闲 CPU | 0 ms / 6 s（模式轮询只是 2 秒一次带休眠的 EC 读） |
-| 私有内存 | 约 4–5 MB（包含已加载的 nvapi64 等系统库） |
-| 工作集 | 空闲 < 0.5 MB（启动后、每次 OSD 隐藏、每次菜单关闭后自动 `SetProcessWorkingSetSize` 裁剪） |
-| exe 体积 | 约 600 KB（opt-level=z + LTO + strip + panic=abort） |
+| 空闲 CPU | **0 ms / 6 s**（模式轮询只是 2 秒一次带休眠的 EC 读）|
+| 私有内存 | 约 4–5 MB（含已加载的 nvapi64 等系统库）|
+| 工作集 | 空闲 **< 0.5 MB**（启动后、每次 OSD 隐藏、每次菜单关闭后自动 `SetProcessWorkingSetSize` 裁剪）|
+| exe 体积 | **~570 KB**（opt-level=z + LTO + strip + panic=abort）|
+| 安装包 | ~2.4 MB |
 
-> 注：打开托盘菜单时不能让它激活输入法（实测置前台会让搜狗 IME 向本进程注入约 35 MB 的 DLL），程序启动时已对本进程禁用 IME/TSF，因此菜单弹出后内存不增长。
+> 实测坑：托盘菜单短暂置前台会让搜狗输入法向本进程注入 ~35 MB 的 DLL，程序启动时已对本进程禁用 IME/TSF（`ImmDisableIME` / `ImmDisableTextFrameService` / `ImmAssociateContextEx`），菜单弹出后内存不增长（菜单开合后实测工作集 420 KB）。
 
-## 目录结构
+## 🏗️ 技术栈
 
+| 类别 | 选型 |
+| --- | --- |
+| 语言 | Rust 1.100（edition 2021），**零第三方 crate** |
+| 图形 | Win32 分层窗口 + GDI+ 扁平 API（运行时 `LoadLibrary` 解析）|
+| 窗口/输入 | 纯 Win32：`WH_KEYBOARD_LL` 键盘钩子、`UpdateLayeredWindow`、`TrackPopupMenu`、`RegisterHotKey` |
+| EC 通信 | 神舟 `ioportdrv` 驱动 `\\.\ReadAndWritePort`（IOCTL 端口读写）|
+| 固件变量 | UEFI `SaSetup`（`Get/SetFirmwareEnvironmentVariableW` + `SeSystemEnvironmentPrivilege`）|
+| 显卡超频 | NVAPI（`nvapi64.dll` + `nvapi_QueryInterface`）|
+| 联想模式 | 手写 WMI COM 客户端（vtable 调用，对照 Wine `wbemcli.idl` 核对索引）|
+| 提权 | `ShellExecuteExW("runas")` 自提权辅助进程（`--elev-dgpu` / `--elev-oc`）|
+| 打包 | Inno Setup 7（中文向导，含开机自启任务与卸载）|
+| 构建 | `cargo build --release --target x86_64-pc-windows-gnu`（GNU 工具链，免 VS / Windows SDK）|
+
+## 📂 目录结构
+
+```text
+神舟电脑调度器/                       ← 项目根（本地路径，仓库名 LiteOSD）
+├── README.md                        ← 本文件
+├── LICENSE                          ← MIT
+├── Cargo.toml / Cargo.lock          ← 无 external crates
+├── build.bat                        ← 一键编译（自动 subst X: 映射 ASCII 盘符）
+├── build.rs                         ← 生成图标 assets/app.ico + 手写 COFF .rsrc 资源嵌入 exe
+├── assets/
+│   └── app.ico                      ← 生成产物（安装包与 exe 共用）
+├── installer/
+│   ├── LiteOSD.iss                  ← Inno Setup 脚本
+│   └── ChineseSimplified.isl        ← 安装向导中文语言文件
+└── src/
+    ├── main.rs                      ← 入口：平台识别、托盘菜单、热键、提权辅助模式、轮询、键盘钩子
+    ├── osd.rs                       ← 分层窗口 OSD：DIB 渲染、动画、Toast 样式
+    ├── ec.rs                        ← 神舟 EC 端口访问：性能模式 + 风扇全速
+    ├── dgpu.rs                      ← 神舟独显直连：UEFI SaSetup 读写 + 显示适配器推断
+    ├── nvapi.rs                     ← 神舟超频模式：NVAPI Get/SetPstates20
+    ├── wmi.rs                       ← 联想性能模式：极简 WMI COM 客户端（纯 FFI）
+    ├── gp.rs                        ← GDI+ 扁平 API 运行时绑定
+    ├── win.rs                       ← 手写最小 Win32 FFI（无 windows-sys 依赖）
+    ├── tray.rs                      ← 托盘图标
+    ├── autostart.rs                 ← HKCU Run 开机自启读写
+    └── settings.rs                  ← HKCU\Software\LiteOSD 持久化
 ```
-src/
-  main.rs       入口：平台识别、单实例、托盘菜单、热键、提权辅助模式、轮询、键盘钩子
-  osd.rs        分层窗口 OSD：DIB 渲染、淡入淡出动画、Toast 样式
-  ec.rs         神舟 EC 端口访问 + 性能模式读写
-  dgpu.rs       神舟独显直连：UEFI SaSetup 变量读写 + 显示适配器状态推断
-  nvapi.rs      神舟超频模式：NVAPI Get/SetPstates20
-  wmi.rs        联想性能模式：极简 WMI COM 客户端（纯 FFI）
-  gp.rs         GDI+ 扁平 API 运行时绑定（LoadLibrary + GetProcAddress）
-  win.rs        手写最小 Win32 FFI（无 windows-sys 依赖）
-  tray.rs       托盘图标
-  autostart.rs  HKCU Run 开机自启读写
-  settings.rs   HKCU\Software\LiteOSD 持久化（LastHaseeMode/LastLenovoMode/LastOc/LastFanFull）
-build.rs        生成应用图标 assets/app.ico，并手写 COFF .rsrc 资源嵌入 exe
-installer/      Inno Setup 脚本与中文语言文件
-assets/app.ico  生成产物（安装包与 exe 共用）
-dist/           安装包输出目录
-```
 
-## 编译
+## 📥 下载与安装
+
+| 来源 | 地址 |
+| --- | --- |
+| GitHub Releases | https://github.com/Robot1937/LiteOSD/releases |
+| Gitee Releases | https://gitee.com/robot1937/LiteOSD/releases |
+
+下载 `LiteOSD-Setup-1.4.1.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
+
+## 🎮 使用说明
+
+| 操作 | 行为 |
+| --- | --- |
+| 托盘右键 → 神舟电脑性能模式 | 办公 / 游戏 / 狂暴 · 独显直连（需重启）· 超频模式 · 极客模式 |
+| 托盘右键 → 联想电脑性能模式 | 安静 / 均衡 / 性能 / 极客 |
+| 全局热键 `Ctrl+Alt+Q` | 循环切换当前检测到的平台模式（开机自启后全局生效）|
+| 托盘左键单击 | 预览当前 Caps Lock 状态 |
+| 托盘右键 → 开机自启 / 退出 | 切换 HKCU Run 自启项 / 退出程序 |
+
+**权限说明**
+
+- 普通权限即可使用：Caps/Num OSD、神舟性能模式、风扇全速、联想性能模式
+- **独显直连、超频模式（及首次开启极客模式时的超频部分）需要管理员**：程序通过 UAC 以管理员身份重新运行自身执行写入（`--elev-dgpu=1` / `--elev-oc=1`），用户拒绝授权则弹「需要权限」OSD
+- 本机若关闭了 UAC 提示则提权静默完成；标准 UAC 设置下会弹一次授权框
+- 用 `subst` 虚拟盘里的 exe 运行时，提权进程看不到该盘符（会提示需要权限）——独显直连/超频请用安装版或复制到真实路径
+
+**已知限制**
+
+- 神舟狂暴/极客模式在电池下是否生效由 EC 固件决定：固件接受则正常切换，拒绝则回读校验不过、OSD 提示「切换失败」并保持原模式（未在断电状态下实测）
+- 联想侧只切 WMI 模式，未做 LLT 的自定义风扇曲线/功耗参数与 Windows 电源计划联动
+- 独显直连切换后需要你自行重启电脑才会应用
+
+## 🔌 协议备忘（逆向自厂商软件）
+
+- **神舟 EC**（驱动 `ioportdrv` / `\\.\ReadAndWritePort`）：IOCTL `0x9C402004` 读端口、`0x9C402008` 写端口；序列 `Write(108,222)` → `Write(104,cmd)` → 读 `104`；cmd 17=查模式(1/2/3)，cmd 5=查供电(3=已接电源，v1.4.1 起不再作为门控)，cmd=目标值=切模式；cmd 16=查风扇全速(1=开 2=关)，cmd 14/15=开/关风扇全速（各连发两次）；跨进程互斥体 `Global\IO_Mutex`
+- **神舟独显直连**：`GetFirmwareEnvironmentVariableW("SaSetup", "{72C5E28C-7783-43A1-8767-FAD73FCCAFA4}", buf, 3000)` —— **Unicode 版 lpGuid 是 GUID 字符串而非二进制指针**；变量约 1400 字节，改 `[0xB1]`/`[0xB7]` 后 `SetFirmwareEnvironmentVariableW` 写回；需 `SeSystemEnvironmentPrivilege` + 管理员
+- **神舟超频**：NVAPI `nvapi_QueryInterface`：`NvAPI_Initialize(0x0150E828)`、`NvAPI_EnumPhysicalGPUs(0xE5AC921F)`、`NvAPI_GPU_GetPstates20(0x6FF81213)`、`NvAPI_GPU_SetPstates20(0x0F4DAE6B)`；结构 0x1cf8 字节、版本 0x31CF8；入参时钟域 `+0x1C`（0=核心 4=显存）与值 `+0x28`（kHz），出参核心偏移 `+0x28`、显存偏移 `+0x54`；写入需管理员（非管理员返回 -137）
+- **联想**：`root\WMI` → 查询 `LENOVO_GAMEZONE_DATA` 实例 → `GetSmartFanMode` / `SetSmartFanMode(Data)` / `IsSupportSmartFan`；`IWbemServices` vtable 索引务必对照 `wbemcli.idl`（`ExecQuery`=20、`ExecMethod`=24）
+
+## 🧪 实测验证摘要
+
+开发机：神舟 HBE6S（BIOS 1.03_Hasee），2560×1440 @150%，Windows 11；每一项都通过读取真实 EC / UEFI 变量 / 原版 `NvGetOC` 回读确认：
+
+| 功能 | 验证方式与结果 |
+| --- | --- |
+| Caps / Num OSD | `keybd_event` 模拟按键 + 截图：开/关两态、淡入淡出、4 种模式 OSD 全部目检通过 |
+| 神舟性能模式 | 菜单与 `Ctrl+Alt+Q` 3→1→2→3 循环，EC 读回 1/2/3 一致；外部脚本改 EC 后 0.7s 内弹 OSD |
+| 开机恢复 | 模拟重启（EC 改回默认 2）后启动：自动恢复为保存的 3 并弹 OSD |
+| 独显直连 | 菜单切换后原版 `GetVarible()` 0→1 / 1→0 回读一致；提权辅助进程退出码 0；已还原 |
+| 超频模式 | 开关后原版 `NvGetOC()` 100000→0→100000；`LastOc` 同步；启动自动恢复验证通过；已还原 |
+| 极客模式 | 开启后 EC `MODE=3 FAN=1` + `NvGetOC=100000`，紫色 OSD；模拟重启后三项自动恢复；关闭后 `FAN=2 / NvGetOC=0`；已还原 |
+| 托盘菜单 | 两个独立顶级子菜单；选中项勾选与硬件一致；点击外部正常关闭；菜单关闭后工作集 420 KB、无输入法注入 |
+| 联想 WMI 链路 | 本机正确判定为非联想；同代码路径调用 `StdRegProv.GetStringValue` 返回 0，证明连接/查询/带参 ExecMethod/出参读取全通 |
+
+## 🔨 源码编译
 
 环境：Rust 工具链 `x86_64-pc-windows-gnu`（无需 Visual Studio / Windows SDK）。
 
-```
+```bash
 build.bat
+# 等价于：
+subst X: "项目目录"
+cd /d X:\
+cargo build --release --target x86_64-pc-windows-gnu
+subst X: /d
 ```
 
-脚本会通过 `subst X:` 把项目目录映射成 ASCII 盘符再调用 cargo（GNU 工具链的 `ld`/`dlltool` 无法处理中文路径）。产物在 `target\x86_64-pc-windows-gnu\release\LiteOSD.exe`。注意：用 `subst` 虚拟盘里的 exe 运行时，UAC 提权进程看不到该盘符，独显直连/超频会提示需要权限——测试这些功能请用安装版或复制到真实路径。
+> GNU 工具链的 `ld`/`dlltool` 无法处理中文路径，`build.bat` 会自动用 `subst X:` 映射一个 ASCII 盘符来编译。
 
-## 打包安装程序
+产物：`target\x86_64-pc-windows-gnu\release\LiteOSD.exe`
 
-需要 Inno Setup 7（`ISCC.exe`）：
+打包安装程序（需要 Inno Setup 7 的 `ISCC.exe`）：
 
-```
+```bash
 iscc installer\LiteOSD.iss
+# 输出 dist\LiteOSD-Setup-<版本>.exe
 ```
 
-输出 `dist\LiteOSD-Setup-<版本>.exe`。安装选项含「开机自动启动」，卸载时会移除自启项并结束进程。
+## 📅 版本里程碑
 
-## 协议备忘
+| 版本 | 日期 | 内容 |
+| --- | --- | --- |
+| v1.0.0 | 2026-12-18 | Caps Lock / Num Lock OSD + 托盘 + 开机自启 + 安装包 |
+| v1.1.0 | 2026-12-18 | 神舟性能模式（办公/游戏/狂暴）+ `Ctrl+Alt+Q` + 外部变化 OSD |
+| v1.2.0 | 2026-12-18 | 记住上次模式，启动自动恢复（应对重启后 EC 回落默认值）|
+| v1.3.0 | 2026-12-18 | 独显直连（UEFI SaSetup）+ 超频模式（NVAPI）+ 联想性能模式（WMI）+ 平台自动识别 |
+| v1.3.1 | 2026-12-18 | 托盘菜单拆分为「神舟电脑性能模式」「联想电脑性能模式」两个独立顶级子菜单 |
+| v1.4.0 | 2026-12-18 | 神舟极客模式（狂暴 + 风扇全速 + 超频）+ 联想极客模式（SmartFanMode 4）|
+| v1.4.1 | 2026-12-19 | 神舟狂暴 / 极客模式取消电源适配器门控 |
 
-- **神舟 EC**（驱动 `ioportdrv` / `\\.\ReadAndWritePort`）：IOCTL `0x9C402004` 读端口、`0x9C402008` 写端口；序列 `Write(108,222)` → `Write(104,cmd)` → 读 `104`；cmd 17=查模式(1/2/3)，cmd 5=查供电(3=已接电源)，cmd=目标值=切模式；cmd 16=查风扇全速(1=开 2=关)，cmd 14=开风扇全速 / 15=关（各连发两次）；跨进程互斥体 `Global\IO_Mutex`。
-- **神舟独显直连**：`GetFirmwareEnvironmentVariableW("SaSetup", "{72C5E28C-7783-43A1-8767-FAD73FCCAFA4}", buf, 3000)`（Unicode 版 lpGuid 是 GUID 字符串！），变量约 1400 字节，改 `[0xB1]`/`[0xB7]` 后 `SetFirmwareEnvironmentVariableW` 写回；需 `SeSystemEnvironmentPrivilege` + 管理员。
-- **神舟超频**：NVAPI `nvapi_QueryInterface` 取 `NvAPI_Initialize(0x0150E828)`、`NvAPI_EnumPhysicalGPUs(0xE5AC921F)`、`NvAPI_GPU_GetPstates20(0x6FF81213)`、`NvAPI_GPU_SetPstates20(0x0F4DAE6B)`；结构 0x1cf8 字节，版本 0x31CF8，入参时钟域 `+0x1C`（0=核心 4=显存）与值 `+0x28`（kHz），出参核心偏移 `+0x28`、显存偏移 `+0x54`；写入需管理员。
-- **联想**：`root\WMI` → 查询 `LENOVO_GAMEZONE_DATA` 实例 → `GetSmartFanMode` / `SetSmartFanMode(Data)` / `IsSupportSmartFan`。
+## 🌐 仓库
 
-## 实现要点
+- GitHub：[https://github.com/Robot1937/LiteOSD](https://github.com/Robot1937/LiteOSD)
+- Gitee：[https://gitee.com/robot1937/LiteOSD](https://gitee.com/robot1937/LiteOSD)
 
-- **即时响应**：`WH_KEYBOARD_LL` 低级键盘钩子，回调里只做判断 + `PostMessage`，不阻塞系统输入。
-- **零空闲开销**：OSD 是 `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` 弹窗；内容渲染一次到 32 位预乘 DIB，动画帧只改 `UpdateLayeredWindow` 的 `SourceConstantAlpha` 和坐标，结束后隐藏窗口并 `KillTimer`。
-- **框架无关**：不依赖任何 crate，`Cargo.lock` 里没有第三方包；WMI COM 也是手写 vtable 调用（索引对照 Wine 的 `wbemcli.idl` 核对）。
-
-## 开源协议
+## 📄 开源协议
 
 [MIT](LICENSE) © LiteOSD contributors
 
-## 致谢
+## 🙏 致谢
 
-- 联想性能模式的 WMI 接口用法参考了开源项目 [Lenovo Legion Toolkit](https://github.com/BartoszCichecki/LenovoLegionToolkit) 的实现。
-- `installer/ChineseSimplified.isl` 为 Inno Setup 社区中文语言文件（来自 kira-96/Inno-Setup-Chinese-Simplified-Translation）。
+- 联想性能模式的 WMI 接口用法参考了开源项目 [Lenovo Legion Toolkit](https://github.com/BartoszCichecki/LenovoLegionToolkit) 的实现
+- `installer/ChineseSimplified.isl` 为 Inno Setup 社区中文语言文件（来自 kira-96/Inno-Setup-Chinese-Simplified-Translation）
+- 协议细节来自对 Control Center（`Control Center.exe` / `SysInfo.dll`）与本机 EC / UEFI / NVAPI 的黑盒验证
+
+---
+**Maintainer**: Robot
+**Last Updated**: 2026-12-19
