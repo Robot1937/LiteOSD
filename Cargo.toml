@@ -1,0 +1,17 @@
+[package]
+name = "lite-osd"
+version = "1.2.0"
+edition = "2021"
+description = "轻量级 Caps Lock / Num Lock OSD 指示器"
+build = "build.rs"
+
+[[bin]]
+name = "LiteOSD"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -1,0 +1,823 @@
+#![windows_subsystem = "windows"]
+
+mod autostart;
+mod dgpu;
+mod ec;
+mod gp;
+mod nvapi;
+mod osd;
+mod settings;
+mod tray;
+mod wmi;
+mod win;
+
+use core::ptr::null_mut;
+use core::sync::atomic::{AtomicIsize, AtomicU8, Ordering};
+use std::cell::{Cell, RefCell};
+use std::mem::size_of;
+use std::time::Duration;
+
+use crate::win::*;
+use osd::{Osd, Toast};
+
+const WM_TRAY: u32 = WM_APP + 1;
+const WM_OSD_TOGGLE: u32 = WM_APP + 2;
+const WM_MODE_CHANGED: u32 = WM_APP + 3;
+const WM_LENOVO_CHANGED: u32 = WM_APP + 4;
+
+const TIMER_TRIM: usize = 2;
+
+const ID_AUTOSTART: u32 = 1;
+const ID_EXIT: u32 = 2;
+const ID_MODE_OFFICE: u32 = 11;
+const ID_MODE_GAMING: u32 = 12;
+const ID_MODE_TURBO: u32 = 13;
+const ID_DGPU: u32 = 14;
+const ID_OC: u32 = 15;
+const ID_GEEK: u32 = 16;
+const ID_LENOVO_QUIET: u32 = 21;
+const ID_LENOVO_BALANCE: u32 = 22;
+const ID_LENOVO_PERF: u32 = 23;
+const ID_LENOVO_GEEK: u32 = 24;
+
+const HOTKEY_CYCLE: i32 = 1;
+const VK_Q: u32 = 0x51;
+const POLL_MS: u64 = 2000;
+
+static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
+static KNOWN_MODE: AtomicU8 = AtomicU8::new(0);
+static KNOWN_LENOVO: AtomicU8 = AtomicU8::new(0);
+
+pub fn trim_working_set() {
+    unsafe {
+        SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+}
+
+pub fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(core::iter::once(0)).collect()
+}
+
+fn current_exe_path() -> String {
+    let mut buf = [0u16; 1024];
+    let n = unsafe { GetModuleFileNameW(null_mut(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    String::from_utf16_lossy(&buf[..n.min(buf.len())])
+}
+
+fn ac_connected() -> bool {
+    unsafe {
+        let mut status: SYSTEM_POWER_STATUS = core::mem::zeroed();
+        if GetSystemPowerStatus(&mut status) == 0 {
+            return true;
+        }
+        status.ACLineStatus == 1
+    }
+}
+
+/// 禁止输入法/TSF 注入本进程：菜单需要短暂置前台，否则搜狗等 IME 会被加载进来（占几十 MB）。
+fn disable_ime(hwnd: HWND, osd_hwnd: HWND) {
+    unsafe {
+        let lib = LoadLibraryW(wide("imm32.dll").as_ptr());
+        if lib.is_null() {
+            return;
+        }
+        type FnU32 = unsafe extern "system" fn(u32) -> BOOL;
+        type FnAssoc = unsafe extern "system" fn(HWND, HANDLE, u32) -> BOOL;
+        let p_ime = GetProcAddress(lib, b"ImmDisableIME\0".as_ptr());
+        if !p_ime.is_null() {
+            let f: FnU32 = core::mem::transmute(p_ime);
+            f(u32::MAX);
+        }
+        let p_tsf = GetProcAddress(lib, b"ImmDisableTextFrameService\0".as_ptr());
+        if !p_tsf.is_null() {
+            let f: FnU32 = core::mem::transmute(p_tsf);
+            f(GetCurrentThreadId());
+        }
+        let p_assoc = GetProcAddress(lib, b"ImmAssociateContextEx\0".as_ptr());
+        if !p_assoc.is_null() {
+            let f: FnAssoc = core::mem::transmute(p_assoc);
+            f(hwnd, null_mut(), 0);
+            f(osd_hwnd, null_mut(), 0);
+        }
+    }
+}
+
+/// 以管理员身份运行自身（UAC 提升），执行完返回退出码；用户取消返回 None。
+fn elevate_run(param: &str) -> Option<u32> {
+    unsafe {
+        let exe = current_exe_path();
+        if exe.is_empty() {
+            return None;
+        }
+        let verb = wide("runas");
+        let file = wide(&exe);
+        let params = wide(param);
+        let mut sei: SHELLEXECUTEINFOW = core::mem::zeroed();
+        sei.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+        sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+        sei.lpVerb = verb.as_ptr();
+        sei.lpFile = file.as_ptr();
+        sei.lpParameters = params.as_ptr();
+        sei.nShow = SW_HIDE;
+        if ShellExecuteExW(&mut sei) == 0 {
+            return None;
+        }
+        if sei.hProcess.is_null() {
+            return Some(2);
+        }
+        WaitForSingleObject(sei.hProcess, 20000);
+        let mut code = 2u32;
+        GetExitCodeProcess(sei.hProcess, &mut code);
+        CloseHandle(sei.hProcess);
+        Some(code)
+    }
+}
+
+fn command_args() -> Vec<String> {
+    unsafe {
+        let p = GetCommandLineW();
+        if p.is_null() {
+            return Vec::new();
+        }
+        let mut len = 0usize;
+        while *p.add(len) != 0 {
+            len += 1;
+        }
+        String::from_utf16_lossy(core::slice::from_raw_parts(p, len))
+            .split_whitespace()
+            .map(|s| s.to_string())
+            .collect()
+    }
+}
+
+/// 提权辅助模式：自己以管理员身份启动自己执行敏感操作（独显直连 / 超频），做完立即退出。
+fn try_elevated_mode() -> Option<i32> {
+    for arg in command_args() {
+        if let Some(v) = arg.strip_prefix("--elev-dgpu=") {
+            let on = v == "1";
+            return Some(if dgpu::apply(on) { 0 } else { 2 });
+        }
+        if let Some(v) = arg.strip_prefix("--elev-oc=") {
+            let on = v == "1";
+            return Some(if nvapi::set_oc(on).is_ok() { 0 } else { 2 });
+        }
+    }
+    None
+}
+
+/// 联想性能模式写入（含 LLT 的安静→性能 过渡规避），成功回读校验。
+fn apply_lenovo_raw(target: u8) -> bool {
+    if target == 3 && wmi::lenovo_get_mode() == Some(1) {
+        let _ = wmi::lenovo_set_mode(2);
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    if !wmi::lenovo_set_mode(target) {
+        return false;
+    }
+    for _ in 0..3 {
+        std::thread::sleep(Duration::from_millis(120));
+        if wmi::lenovo_get_mode() == Some(target) {
+            return true;
+        }
+    }
+    false
+}
+
+pub struct App {
+    pub hwnd: HWND,
+    pub osd: RefCell<Osd>,
+    pub tray_added: Cell<bool>,
+    hotkey_ok: Cell<bool>,
+    taskbar_created_msg: u32,
+    hasee: bool,
+    lenovo: bool,
+    oc_on: Cell<bool>,
+    dgpu_on: Cell<bool>,
+    fan_full: Cell<bool>,
+}
+
+impl App {
+    fn preview(&self) {
+        let on = unsafe { (GetKeyState(VK_CAPITAL as i32) & 1) != 0 };
+        self.osd.borrow_mut().show(Toast::Caps(on));
+    }
+
+    fn apply_mode(&self, target: u8) {
+        match ec::set_mode(target) {
+            Ok(()) => {
+                KNOWN_MODE.store(target, Ordering::Relaxed);
+                settings::save_hasee_mode(target);
+                // 切离狂暴档位时，顺带关闭极客模式的「风扇全速」
+                if target != 3 && ec::get_fan_full() == Some(true) && ec::set_fan_full(false) {
+                    self.fan_full.set(false);
+                    settings::save_fan_full(false);
+                }
+                self.osd.borrow_mut().show(Toast::Mode(target));
+            }
+            Err(ec::ModeError::NeedAc) => self.osd.borrow_mut().show(Toast::ModeBlocked),
+            Err(_) => self.osd.borrow_mut().show(Toast::ModeFailed),
+        }
+    }
+
+    /// 神舟：办公 → 游戏 → 狂暴 → 办公；未接电源时跳过狂暴。
+    fn cycle_mode(&self) {
+        let cur = ec::get_mode().unwrap_or_else(|| KNOWN_MODE.load(Ordering::Relaxed));
+        let ac = ec::get_power().map(|p| p == 3).unwrap_or(true);
+        let mut next = if (1..=2).contains(&cur) { cur + 1 } else { 1 };
+        if next == 3 && !ac {
+            next = 1;
+        }
+        self.apply_mode(next);
+    }
+
+    fn apply_lenovo_mode(&self, target: u8) {
+        if target >= 3 && !ac_connected() {
+            let toast = if target == 4 { Toast::GeekBlocked } else { Toast::LenovoBlocked };
+            self.osd.borrow_mut().show(toast);
+            return;
+        }
+        if apply_lenovo_raw(target) {
+            KNOWN_LENOVO.store(target, Ordering::Relaxed);
+            settings::save_lenovo_mode(target);
+            self.osd.borrow_mut().show(Toast::LenovoMode(target));
+        } else {
+            self.osd.borrow_mut().show(Toast::OpFailed);
+        }
+    }
+
+    /// 联想：安静 → 均衡 → 性能 → 安静；未接电源时跳过性能。
+    fn cycle_lenovo_mode(&self) {
+        let cur = wmi::lenovo_get_mode().unwrap_or_else(|| KNOWN_LENOVO.load(Ordering::Relaxed));
+        let ac = ac_connected();
+        let mut next = if (1..=2).contains(&cur) { cur + 1 } else { 1 };
+        if next >= 3 && !ac {
+            next = 1;
+        }
+        self.apply_lenovo_mode(next);
+    }
+
+    fn toggle_dgpu(&self) {
+        let target = !self.dgpu_on.get();
+        let param = if target { "--elev-dgpu=1" } else { "--elev-dgpu=0" };
+        match elevate_run(param) {
+            Some(0) => {
+                self.dgpu_on.set(target);
+                self.osd.borrow_mut().show(Toast::Dgpu(target));
+            }
+            Some(_) => self.osd.borrow_mut().show(Toast::OpFailed),
+            None => self.osd.borrow_mut().show(Toast::NeedAdmin),
+        }
+    }
+
+    fn toggle_oc(&self) {
+        let target = !self.oc_on.get();
+        let param = if target { "--elev-oc=1" } else { "--elev-oc=0" };
+        match elevate_run(param) {
+            Some(0) => {
+                let actual = nvapi::is_on().unwrap_or(target);
+                self.oc_on.set(actual);
+                settings::save_oc(actual);
+                // 关闭超频时若极客模式在运行，一并将风扇恢复正常
+                if !actual && ec::get_fan_full() == Some(true) && ec::set_fan_full(false) {
+                    self.fan_full.set(false);
+                    settings::save_fan_full(false);
+                }
+                self.osd.borrow_mut().show(Toast::Oc(actual));
+            }
+            Some(_) => self.osd.borrow_mut().show(Toast::OpFailed),
+            None => self.osd.borrow_mut().show(Toast::NeedAdmin),
+        }
+    }
+
+    /// 极客模式 = 狂暴模式 + 风扇全速 + 超频（极致性能释放）。
+    fn toggle_geek(&self) {
+        let mode = ec::get_mode().unwrap_or_else(|| KNOWN_MODE.load(Ordering::Relaxed));
+        let fan = ec::get_fan_full().unwrap_or(self.fan_full.get());
+        let oc = nvapi::is_on().unwrap_or(self.oc_on.get());
+        let geek_now = mode == 3 && fan && oc;
+        if !geek_now {
+            let ac = ec::get_power().map(|p| p == 3).unwrap_or(false);
+            if !ac {
+                self.osd.borrow_mut().show(Toast::GeekBlocked);
+                return;
+            }
+            let prev_mode = mode;
+            if !ec::set_fan_full(true) {
+                self.osd.borrow_mut().show(Toast::OpFailed);
+                return;
+            }
+            if let Err(e) = ec::set_mode(3) {
+                let _ = ec::set_fan_full(false);
+                let toast = if e == ec::ModeError::NeedAc { Toast::GeekBlocked } else { Toast::ModeFailed };
+                self.osd.borrow_mut().show(toast);
+                return;
+            }
+            if !oc {
+                match elevate_run("--elev-oc=1") {
+                    Some(0) => {
+                        let actual = nvapi::is_on().unwrap_or(true);
+                        self.oc_on.set(actual);
+                        settings::save_oc(actual);
+                        if !actual {
+                            let _ = ec::set_fan_full(false);
+                            if prev_mode != 3 {
+                                let _ = ec::set_mode(prev_mode);
+                            }
+                            self.osd.borrow_mut().show(Toast::OpFailed);
+                            return;
+                        }
+                    }
+                    Some(_) => {
+                        let _ = ec::set_fan_full(false);
+                        if prev_mode != 3 {
+                            let _ = ec::set_mode(prev_mode);
+                        }
+                        self.osd.borrow_mut().show(Toast::OpFailed);
+                        return;
+                    }
+                    None => {
+                        let _ = ec::set_fan_full(false);
+                        if prev_mode != 3 {
+                            let _ = ec::set_mode(prev_mode);
+                        }
+                        self.osd.borrow_mut().show(Toast::NeedAdmin);
+                        return;
+                    }
+                }
+            } else {
+                self.oc_on.set(true);
+            }
+            KNOWN_MODE.store(3, Ordering::Relaxed);
+            settings::save_hasee_mode(3);
+            self.fan_full.set(true);
+            settings::save_fan_full(true);
+            self.osd.borrow_mut().show(Toast::Geek(true));
+        } else {
+            // 关闭：风扇恢复正常 + 关闭超频（性能档位保持当前）
+            if !ec::set_fan_full(false) {
+                self.osd.borrow_mut().show(Toast::OpFailed);
+                return;
+            }
+            self.fan_full.set(false);
+            settings::save_fan_full(false);
+            if oc {
+                match elevate_run("--elev-oc=0") {
+                    Some(0) => {
+                        let actual = nvapi::is_on().unwrap_or(false);
+                        self.oc_on.set(actual);
+                        settings::save_oc(actual);
+                    }
+                    Some(_) => {
+                        self.osd.borrow_mut().show(Toast::OpFailed);
+                        return;
+                    }
+                    None => {
+                        self.osd.borrow_mut().show(Toast::NeedAdmin);
+                        return;
+                    }
+                }
+            }
+            self.osd.borrow_mut().show(Toast::Geek(false));
+        }
+    }
+
+    fn build_hasee_menu(&self, sub: HMENU) {
+        if let Some(v) = nvapi::is_on() {
+            self.oc_on.set(v);
+        }
+        unsafe {
+            let mark = |on: bool| MF_STRING | if on { MF_CHECKED } else { 0 };
+            let cur = ec::get_mode().unwrap_or_else(|| KNOWN_MODE.load(Ordering::Relaxed));
+            let ac = ec::get_power().map(|p| p == 3).unwrap_or(false);
+            let office = wide("办公模式");
+            let gaming = wide("游戏模式");
+            let turbo_label = if ac { "狂暴模式" } else { "狂暴模式（需接通电源）" };
+            let turbo = wide(turbo_label);
+            AppendMenuW(sub, mark(cur == 1), ID_MODE_OFFICE as usize, office.as_ptr());
+            AppendMenuW(sub, mark(cur == 2), ID_MODE_GAMING as usize, gaming.as_ptr());
+            AppendMenuW(sub, mark(cur == 3) | if ac { 0 } else { MF_GRAYED }, ID_MODE_TURBO as usize, turbo.as_ptr());
+            AppendMenuW(sub, MF_SEPARATOR, 0, core::ptr::null());
+            let dgpu_label = wide("独显直连\t切换后需重启");
+            let oc_label = wide("超频模式");
+            AppendMenuW(sub, mark(self.dgpu_on.get()), ID_DGPU as usize, dgpu_label.as_ptr());
+            AppendMenuW(sub, mark(self.oc_on.get()), ID_OC as usize, oc_label.as_ptr());
+            AppendMenuW(sub, MF_SEPARATOR, 0, core::ptr::null());
+            let fan = ec::get_fan_full().unwrap_or(self.fan_full.get());
+            self.fan_full.set(fan);
+            let geek = cur == 3 && fan && self.oc_on.get();
+            let geek_label = if ac { "极客模式\t狂暴 + 风扇全速 + 超频" } else { "极客模式（需接通电源）" };
+            let gl = wide(geek_label);
+            AppendMenuW(sub, mark(geek) | if ac { 0 } else { MF_GRAYED }, ID_GEEK as usize, gl.as_ptr());
+        }
+    }
+
+    fn build_lenovo_menu(&self, sub: HMENU) {
+        unsafe {
+            let mark = |on: bool| MF_STRING | if on { MF_CHECKED } else { 0 };
+            let cur = wmi::lenovo_get_mode().unwrap_or_else(|| KNOWN_LENOVO.load(Ordering::Relaxed));
+            let ac = ac_connected();
+            let quiet = wide("安静模式");
+            let balance = wide("均衡模式");
+            let perf_label = if ac { "性能模式" } else { "性能模式（需接通电源）" };
+            let perf = wide(perf_label);
+            AppendMenuW(sub, mark(cur == 1), ID_LENOVO_QUIET as usize, quiet.as_ptr());
+            AppendMenuW(sub, mark(cur == 2), ID_LENOVO_BALANCE as usize, balance.as_ptr());
+            AppendMenuW(sub, mark(cur == 3) | if ac { 0 } else { MF_GRAYED }, ID_LENOVO_PERF as usize, perf.as_ptr());
+            let geek_label = if ac { "极客模式" } else { "极客模式（需接通电源）" };
+            let geek = wide(geek_label);
+            AppendMenuW(sub, mark(cur == 4) | if ac { 0 } else { MF_GRAYED }, ID_LENOVO_GEEK as usize, geek.as_ptr());
+        }
+    }
+
+    fn show_menu(&self) {
+        unsafe {
+            let menu = CreatePopupMenu();
+            if menu.is_null() {
+                return;
+            }
+            // 神舟电脑性能模式（独立顶级子菜单）
+            {
+                let sub = CreatePopupMenu();
+                if self.hasee {
+                    self.build_hasee_menu(sub);
+                } else {
+                    let na = wide("未检测到神舟硬件");
+                    AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, na.as_ptr());
+                }
+                let hint = self.hasee && self.hotkey_ok.get();
+                let label = if hint { "神舟电脑性能模式	Ctrl+Alt+Q 循环切换" } else { "神舟电脑性能模式" };
+                let l = wide(label);
+                AppendMenuW(menu, MF_POPUP | if self.hasee { 0 } else { MF_GRAYED }, sub as usize, l.as_ptr());
+            }
+            // 联想电脑性能模式（独立顶级子菜单）
+            {
+                let sub = CreatePopupMenu();
+                if self.lenovo {
+                    self.build_lenovo_menu(sub);
+                } else {
+                    let na = wide("未检测到联想硬件");
+                    AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, na.as_ptr());
+                }
+                let hint = self.lenovo && self.hotkey_ok.get();
+                let label = if hint { "联想电脑性能模式	Ctrl+Alt+Q 循环切换" } else { "联想电脑性能模式" };
+                let l = wide(label);
+                AppendMenuW(menu, MF_POPUP | if self.lenovo { 0 } else { MF_GRAYED }, sub as usize, l.as_ptr());
+            }
+            AppendMenuW(menu, MF_SEPARATOR, 0, core::ptr::null());
+
+            let flags = MF_STRING | if autostart::is_enabled() { MF_CHECKED } else { 0 };
+            let autostart_label = wide("开机自启");
+            let exit_label = wide("退出");
+            AppendMenuW(menu, flags, ID_AUTOSTART as usize, autostart_label.as_ptr());
+            AppendMenuW(menu, MF_SEPARATOR, 0, core::ptr::null());
+            AppendMenuW(menu, MF_STRING, ID_EXIT as usize, exit_label.as_ptr());
+
+            let mut pt: POINT = core::mem::zeroed();
+            GetCursorPos(&mut pt);
+            // 必须先置前台，否则点击菜单外部时菜单不会消失
+            SetForegroundWindow(self.hwnd);
+            let cmd = TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN,
+                pt.x,
+                pt.y,
+                0,
+                self.hwnd,
+                core::ptr::null(),
+            ) as u32;
+            PostMessageW(self.hwnd, WM_NULL, 0, 0);
+            DestroyMenu(menu);
+            trim_working_set();
+
+            match cmd {
+                ID_MODE_OFFICE => self.apply_mode(1),
+                ID_MODE_GAMING => self.apply_mode(2),
+                ID_MODE_TURBO => self.apply_mode(3),
+                ID_DGPU => self.toggle_dgpu(),
+                ID_OC => self.toggle_oc(),
+                ID_GEEK => self.toggle_geek(),
+                ID_LENOVO_QUIET => self.apply_lenovo_mode(1),
+                ID_LENOVO_BALANCE => self.apply_lenovo_mode(2),
+                ID_LENOVO_PERF => self.apply_lenovo_mode(3),
+                ID_LENOVO_GEEK => self.apply_lenovo_mode(4),
+                ID_AUTOSTART => {
+                    autostart::set_enabled(!autostart::is_enabled());
+                }
+                ID_EXIT => {
+                    PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+unsafe extern "system" fn main_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const App;
+    if ptr.is_null() {
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
+    let app = &*ptr;
+    match msg {
+        WM_TRAY => {
+            match lparam as u32 {
+                WM_LBUTTONUP | WM_LBUTTONDBLCLK => app.preview(),
+                WM_RBUTTONUP | WM_CONTEXTMENU => app.show_menu(),
+                _ => {}
+            }
+            0
+        }
+        WM_OSD_TOGGLE => {
+            let vk = wparam as u32;
+            let on = lparam != 0;
+            let toast = if vk == VK_CAPITAL { Toast::Caps(on) } else { Toast::Num(on) };
+            app.osd.borrow_mut().show(toast);
+            0
+        }
+        WM_HOTKEY => {
+            if wparam as i32 == HOTKEY_CYCLE {
+                if app.hasee {
+                    app.cycle_mode();
+                } else if app.lenovo {
+                    app.cycle_lenovo_mode();
+                }
+            }
+            0
+        }
+        WM_MODE_CHANGED => {
+            let mode = wparam as u8;
+            if (1..=3).contains(&mode) {
+                app.osd.borrow_mut().show(Toast::Mode(mode));
+            }
+            0
+        }
+        WM_LENOVO_CHANGED => {
+            let mode = wparam as u8;
+            if (1..=4).contains(&mode) {
+                app.osd.borrow_mut().show(Toast::LenovoMode(mode));
+            }
+            0
+        }
+        WM_TIMER if wparam == TIMER_TRIM => {
+            KillTimer(hwnd, TIMER_TRIM);
+            trim_working_set();
+            0
+        }
+        m if m == app.taskbar_created_msg => {
+            app.tray_added.set(false);
+            tray::add(app);
+            0
+        }
+        WM_CLOSE => {
+            DestroyWindow(hwnd);
+            0
+        }
+        WM_DESTROY => {
+            tray::remove(app);
+            PostQuitMessage(0);
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code == HC_ACTION as i32 {
+        let wp = wparam as u32;
+        if wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN {
+            let kb = &*(lparam as *const KBDLLHOOKSTRUCT);
+            let vk = kb.vkCode;
+            if vk == VK_CAPITAL as u32 || vk == VK_NUMLOCK as u32 {
+                let hwnd = MAIN_HWND.load(Ordering::Relaxed) as HWND;
+                if !hwnd.is_null() {
+                    // 钩子回调先于按键生效，此时读到的仍是旧状态，取反即新状态
+                    let on = (GetKeyState(vk as i32) & 1) == 0;
+                    PostMessageW(hwnd, WM_OSD_TOGGLE, vk as usize, on as isize);
+                }
+            }
+        }
+    }
+    CallNextHookEx(null_mut(), code, wparam, lparam)
+}
+
+/// 启动时恢复上次选择的神舟性能模式（重启后 EC 会回落到固件默认值）。
+fn restore_last_mode(app: &App) {
+    let current = ec::get_mode();
+    KNOWN_MODE.store(current.unwrap_or(0), Ordering::Relaxed);
+    let Some(saved) = settings::load_hasee_mode() else {
+        return;
+    };
+    if current == Some(saved) {
+        return;
+    }
+    match ec::set_mode(saved) {
+        Ok(()) => {
+            KNOWN_MODE.store(saved, Ordering::Relaxed);
+            app.osd.borrow_mut().show(Toast::Mode(saved));
+        }
+        Err(ec::ModeError::NeedAc) => {
+            app.osd.borrow_mut().show(Toast::ModeBlocked);
+        }
+        Err(_) => {}
+    }
+}
+
+fn restore_last_lenovo_mode(app: &App) {
+    let current = wmi::lenovo_get_mode();
+    KNOWN_LENOVO.store(current.unwrap_or(0), Ordering::Relaxed);
+    let Some(saved) = settings::load_lenovo_mode() else {
+        return;
+    };
+    if current == Some(saved) {
+        return;
+    }
+    if saved >= 3 && !ac_connected() {
+        let toast = if saved == 4 { Toast::GeekBlocked } else { Toast::LenovoBlocked };
+        app.osd.borrow_mut().show(toast);
+        return;
+    }
+    if apply_lenovo_raw(saved) {
+        KNOWN_LENOVO.store(saved, Ordering::Relaxed);
+        app.osd.borrow_mut().show(Toast::LenovoMode(saved));
+    }
+}
+
+fn restore_on_startup(app: &App) {
+    if app.hasee {
+        app.dgpu_on.set(dgpu::state_display().unwrap_or(false));
+        // 超频模式：状态每开机会丢失，若上次开启则尝试自动恢复（提权失败不打扰）
+        let cur_oc = nvapi::is_on();
+        let saved_oc = settings::load_oc();
+        let mut oc_now = cur_oc.unwrap_or(false);
+        if saved_oc == Some(true) && cur_oc == Some(false) {
+            if let Some(0) = elevate_run("--elev-oc=1") {
+                oc_now = nvapi::is_on().unwrap_or(true);
+            }
+        }
+        if saved_oc.is_none() {
+            settings::save_oc(oc_now);
+        }
+        app.oc_on.set(oc_now);
+        // 风扇全速（极客模式的一部分）：上次开启则恢复
+        let cur_fan = ec::get_fan_full();
+        let saved_fan = settings::load_fan_full();
+        let mut fan_now = cur_fan.unwrap_or(false);
+        if saved_fan == Some(true) && cur_fan == Some(false) && ec::set_fan_full(true) {
+            fan_now = true;
+        }
+        if saved_fan.is_none() {
+            settings::save_fan_full(fan_now);
+        }
+        app.fan_full.set(fan_now);
+        restore_last_mode(app);
+    }
+    if app.lenovo {
+        restore_last_lenovo_mode(app);
+    }
+}
+
+/// 低频轮询硬件中的当前模式，外部变化（硬件按键 / 厂商软件 / 电源插拔）时补一条 OSD。
+fn start_mode_watcher(hwnd: HWND, hasee: bool, lenovo: bool) {
+    let main_hwnd = hwnd as isize;
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(POLL_MS));
+        if hasee {
+            if let Some(mode) = ec::get_mode() {
+                if mode != KNOWN_MODE.load(Ordering::Relaxed) {
+                    KNOWN_MODE.store(mode, Ordering::Relaxed);
+                    settings::save_hasee_mode(mode);
+                    unsafe { PostMessageW(main_hwnd as HWND, WM_MODE_CHANGED, mode as usize, 0) };
+                }
+            }
+        }
+        if lenovo {
+            if let Some(mode) = wmi::lenovo_get_mode() {
+                if mode != KNOWN_LENOVO.load(Ordering::Relaxed) {
+                    KNOWN_LENOVO.store(mode, Ordering::Relaxed);
+                    settings::save_lenovo_mode(mode);
+                    unsafe { PostMessageW(main_hwnd as HWND, WM_LENOVO_CHANGED, mode as usize, 0) };
+                }
+            }
+        }
+    });
+}
+
+fn main() {
+    if let Some(code) = try_elevated_mode() {
+        std::process::exit(code);
+    }
+
+    unsafe {
+        if SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) == 0 {
+            SetProcessDPIAware();
+        }
+
+        let mutex_name = wide("Local\\LiteOSD_SingleInstance");
+        let mutex = CreateMutexW(core::ptr::null(), 1, mutex_name.as_ptr());
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            return;
+        }
+
+        if !gp::startup() {
+            return;
+        }
+        let hinst = GetModuleHandleW(core::ptr::null());
+
+        // 平台识别：能访问神舟 EC 端口驱动则为神舟；否则探测联想 WMI 接口。
+        let hasee = ec::get_mode().is_some();
+        let mut lenovo = false;
+        let mut lenovo_initial: Option<u8> = None;
+        if !hasee {
+            if let Some((supported, mode)) = wmi::lenovo_state() {
+                if supported && mode.is_some() {
+                    lenovo = true;
+                    lenovo_initial = mode;
+                }
+            }
+        }
+        if lenovo {
+            KNOWN_LENOVO.store(lenovo_initial.unwrap_or(0), Ordering::Relaxed);
+        }
+
+        let cls = wide("LiteOsdMain");
+        let wc = WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            style: 0,
+            lpfnWndProc: Some(main_wndproc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: hinst,
+            hIcon: null_mut(),
+            hCursor: null_mut(),
+            hbrBackground: null_mut(),
+            lpszMenuName: core::ptr::null(),
+            lpszClassName: cls.as_ptr(),
+            hIconSm: null_mut(),
+        };
+        RegisterClassExW(&wc);
+        let hwnd = CreateWindowExW(
+            0,
+            cls.as_ptr(),
+            wide("LiteOSD").as_ptr(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            null_mut(),
+            null_mut(),
+            hinst,
+            core::ptr::null(),
+        );
+        if hwnd.is_null() {
+            gp::shutdown();
+            return;
+        }
+
+        let osd_hwnd = osd::create_window(hinst);
+        let app: &'static App = Box::leak(Box::new(App {
+            hwnd,
+            osd: RefCell::new(Osd::new(osd_hwnd)),
+            tray_added: Cell::new(false),
+            hotkey_ok: Cell::new(false),
+            taskbar_created_msg: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
+            hasee,
+            lenovo,
+            oc_on: Cell::new(false),
+            dgpu_on: Cell::new(false),
+            fan_full: Cell::new(false),
+        }));
+        let app_ptr = app as *const App as isize;
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, app_ptr);
+        SetWindowLongPtrW(osd_hwnd, GWLP_USERDATA, app_ptr);
+        MAIN_HWND.store(hwnd as isize, Ordering::Relaxed);
+
+        tray::add(app);
+        disable_ime(hwnd, osd_hwnd);
+        restore_on_startup(app);
+
+        let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), hinst, 0);
+        let hotkey_ok = RegisterHotKey(hwnd, HOTKEY_CYCLE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_Q) != 0;
+        app.hotkey_ok.set(hotkey_ok);
+        start_mode_watcher(hwnd, hasee, lenovo);
+        // 启动初始化完成后延迟裁剪一次工作集
+        SetTimer(hwnd, TIMER_TRIM, 1000, None);
+
+        let mut msg: MSG = core::mem::zeroed();
+        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+
+        MAIN_HWND.store(0, Ordering::Relaxed);
+        if !hook.is_null() {
+            UnhookWindowsHookEx(hook);
+        }
+        if hotkey_ok {
+            UnregisterHotKey(hwnd, HOTKEY_CYCLE);
+        }
+        app.osd.borrow_mut().cleanup();
+        let _ = mutex;
+        gp::shutdown();
+    }
+}
