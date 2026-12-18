@@ -52,8 +52,6 @@ pub enum Toast {
     Num(bool),
     /// 性能模式：1=办公 2=游戏 3=狂暴
     Mode(u8),
-    /// 狂暴模式需接通电源
-    ModeBlocked,
     /// 写入 EC 失败
     ModeFailed,
     /// 独显直连开/关（需重启生效）
@@ -127,15 +125,6 @@ fn look(toast: Toast) -> Look {
             badge: COL_MODE_TURBO,
             badge_text: COL_ON_BADGE_TEXT,
             sub: COL_MODE_TURBO_SUB,
-        },
-        Toast::ModeBlocked => Look {
-            glyph: "狂",
-            glyph_px: 27.0,
-            title: "狂暴模式",
-            subtitle: "需接通电源",
-            badge: COL_OFF_BADGE,
-            badge_text: COL_OFF_BADGE_TEXT,
-            sub: COL_WARN_SUB,
         },
         Toast::Dgpu(on) => Look {
             glyph: "显",

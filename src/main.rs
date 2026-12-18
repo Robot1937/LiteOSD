@@ -214,19 +214,14 @@ impl App {
                 }
                 self.osd.borrow_mut().show(Toast::Mode(target));
             }
-            Err(ec::ModeError::NeedAc) => self.osd.borrow_mut().show(Toast::ModeBlocked),
             Err(_) => self.osd.borrow_mut().show(Toast::ModeFailed),
         }
     }
 
-    /// 神舟：办公 → 游戏 → 狂暴 → 办公；未接电源时跳过狂暴。
+    /// 神舟：办公 → 游戏 → 狂暴 → 办公。
     fn cycle_mode(&self) {
         let cur = ec::get_mode().unwrap_or_else(|| KNOWN_MODE.load(Ordering::Relaxed));
-        let ac = ec::get_power().map(|p| p == 3).unwrap_or(true);
-        let mut next = if (1..=2).contains(&cur) { cur + 1 } else { 1 };
-        if next == 3 && !ac {
-            next = 1;
-        }
+        let next = if (1..=2).contains(&cur) { cur + 1 } else { 1 };
         self.apply_mode(next);
     }
 
@@ -296,20 +291,14 @@ impl App {
         let oc = nvapi::is_on().unwrap_or(self.oc_on.get());
         let geek_now = mode == 3 && fan && oc;
         if !geek_now {
-            let ac = ec::get_power().map(|p| p == 3).unwrap_or(false);
-            if !ac {
-                self.osd.borrow_mut().show(Toast::GeekBlocked);
-                return;
-            }
             let prev_mode = mode;
             if !ec::set_fan_full(true) {
                 self.osd.borrow_mut().show(Toast::OpFailed);
                 return;
             }
-            if let Err(e) = ec::set_mode(3) {
+            if ec::set_mode(3).is_err() {
                 let _ = ec::set_fan_full(false);
-                let toast = if e == ec::ModeError::NeedAc { Toast::GeekBlocked } else { Toast::ModeFailed };
-                self.osd.borrow_mut().show(toast);
+                self.osd.borrow_mut().show(Toast::ModeFailed);
                 return;
             }
             if !oc {
@@ -388,14 +377,12 @@ impl App {
         unsafe {
             let mark = |on: bool| MF_STRING | if on { MF_CHECKED } else { 0 };
             let cur = ec::get_mode().unwrap_or_else(|| KNOWN_MODE.load(Ordering::Relaxed));
-            let ac = ec::get_power().map(|p| p == 3).unwrap_or(false);
             let office = wide("办公模式");
             let gaming = wide("游戏模式");
-            let turbo_label = if ac { "狂暴模式" } else { "狂暴模式（需接通电源）" };
-            let turbo = wide(turbo_label);
+            let turbo = wide("狂暴模式");
             AppendMenuW(sub, mark(cur == 1), ID_MODE_OFFICE as usize, office.as_ptr());
             AppendMenuW(sub, mark(cur == 2), ID_MODE_GAMING as usize, gaming.as_ptr());
-            AppendMenuW(sub, mark(cur == 3) | if ac { 0 } else { MF_GRAYED }, ID_MODE_TURBO as usize, turbo.as_ptr());
+            AppendMenuW(sub, mark(cur == 3), ID_MODE_TURBO as usize, turbo.as_ptr());
             AppendMenuW(sub, MF_SEPARATOR, 0, core::ptr::null());
             let dgpu_label = wide("独显直连\t切换后需重启");
             let oc_label = wide("超频模式");
@@ -405,9 +392,8 @@ impl App {
             let fan = ec::get_fan_full().unwrap_or(self.fan_full.get());
             self.fan_full.set(fan);
             let geek = cur == 3 && fan && self.oc_on.get();
-            let geek_label = if ac { "极客模式\t狂暴 + 风扇全速 + 超频" } else { "极客模式（需接通电源）" };
-            let gl = wide(geek_label);
-            AppendMenuW(sub, mark(geek) | if ac { 0 } else { MF_GRAYED }, ID_GEEK as usize, gl.as_ptr());
+            let geek_label = wide("极客模式\t狂暴 + 风扇全速 + 超频");
+            AppendMenuW(sub, mark(geek), ID_GEEK as usize, geek_label.as_ptr());
         }
     }
 
@@ -610,15 +596,9 @@ fn restore_last_mode(app: &App) {
     if current == Some(saved) {
         return;
     }
-    match ec::set_mode(saved) {
-        Ok(()) => {
-            KNOWN_MODE.store(saved, Ordering::Relaxed);
-            app.osd.borrow_mut().show(Toast::Mode(saved));
-        }
-        Err(ec::ModeError::NeedAc) => {
-            app.osd.borrow_mut().show(Toast::ModeBlocked);
-        }
-        Err(_) => {}
+    if ec::set_mode(saved).is_ok() {
+        KNOWN_MODE.store(saved, Ordering::Relaxed);
+        app.osd.borrow_mut().show(Toast::Mode(saved));
     }
 }
 

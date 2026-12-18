@@ -19,7 +19,6 @@ const EC_CMD_PORT: u8 = 104; // 0x68
 const EC_DATA_PORT: u8 = 108; // 0x6C
 
 const CMD_QUERY_THERMAL: u8 = 17;
-const CMD_QUERY_POWER: u8 = 5;
 const CMD_QUERY_FAN_FULL: u8 = 16; // 返回 1=风扇全速开启 2=关闭
 const CMD_FAN_FULL_ON: u8 = 14;
 const CMD_FAN_FULL_OFF: u8 = 15;
@@ -30,7 +29,6 @@ static DEVICE: AtomicIsize = AtomicIsize::new(0);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ModeError {
-    NeedAc,
     Failed,
     Unavailable,
 }
@@ -147,25 +145,6 @@ fn read_thermal(dev: HANDLE) -> Option<u8> {
     None
 }
 
-fn read_power(dev: HANDLE) -> Option<u8> {
-    for _ in 0..10 {
-        if !port_write(dev, EC_DATA_PORT, CMD_THERMAL_SELECT) {
-            return None;
-        }
-        unsafe { Sleep(10) };
-        if !port_write(dev, EC_CMD_PORT, CMD_QUERY_POWER) {
-            return None;
-        }
-        unsafe { Sleep(10) };
-        if let Some(v) = port_read(dev, EC_CMD_PORT) {
-            if v <= 3 {
-                return Some(v);
-            }
-        }
-    }
-    None
-}
-
 /// 当前性能模式：1=办公，2=游戏，3=狂暴。
 pub fn get_mode() -> Option<u8> {
     let _seq = SEQ.lock().ok()?;
@@ -258,24 +237,6 @@ pub fn set_fan_full(on: bool) -> bool {
     result
 }
 
-/// 供电状态：3 表示已接通电源。
-pub fn get_power() -> Option<u8> {
-    let _seq = SEQ.lock().ok()?;
-    let mutex = lock_io()?;
-    let result = match device() {
-        Some(dev) => {
-            let r = read_power(dev);
-            if r.is_none() {
-                invalidate_device();
-            }
-            r
-        }
-        None => None,
-    };
-    unlock_io(mutex);
-    result
-}
-
 /// 切换性能模式并回读校验。
 pub fn set_mode(target: u8) -> Result<(), ModeError> {
     if !(1..=3).contains(&target) {
@@ -292,16 +253,6 @@ pub fn set_mode(target: u8) -> Result<(), ModeError> {
 
 fn apply_mode(target: u8) -> Result<(), ModeError> {
     let dev = device().ok_or(ModeError::Unavailable)?;
-    if target == 3 {
-        match read_power(dev) {
-            Some(3) => {}
-            Some(_) => return Err(ModeError::NeedAc),
-            None => {
-                invalidate_device();
-                return Err(ModeError::Failed);
-            }
-        }
-    }
     for _ in 0..6 {
         if !port_write(dev, EC_DATA_PORT, CMD_THERMAL_SELECT) {
             invalidate_device();
