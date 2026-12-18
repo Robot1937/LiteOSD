@@ -151,7 +151,7 @@
 | GitHub Releases | https://github.com/Robot1937/LiteOSD/releases |
 | Gitee Releases | https://gitee.com/robot1937/LiteOSD/releases |
 
-下载 `LiteOSD-Setup-1.4.1.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
+下载 `LiteOSD-Setup-1.5.0.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
 
 ## 🎮 使用说明
 
@@ -249,7 +249,7 @@ iscc installer\LiteOSD.iss
 
 ## 🙏 致谢
 
-- 联想性能模式的 WMI 接口用法参考了开源项目 [Lenovo Legion Toolkit](https://github.com/BartoszCichecki/LenovoLegionToolkit) 的实现
+- 联想性能模式的 WMI 接口用法参考了开源项目 [Lenovo Legion Toolkit](https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit) 的实现
 - `installer/ChineseSimplified.isl` 为 Inno Setup 社区中文语言文件（来自 kira-96/Inno-Setup-Chinese-Simplified-Translation）
 - 协议细节来自对 Control Center（`Control Center.exe` / `SysInfo.dll`）与本机 EC / UEFI / NVAPI 的黑盒验证
 
