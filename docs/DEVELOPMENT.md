@@ -1,0 +1,271 @@
+# LiteOSD 开发手册 🛠️
+
+> 面向后续接手/贡献的开发人员：环境怎么搭、IDE 用哪个、代码怎么读、功能怎么加、版本怎么发。
+
+## 📌 先读这五条
+
+1. **零第三方依赖是硬约束**：`Cargo.toml` 没有 `[dependencies]`，所有 Win32 / GDI+ / WMI / NVAPI 都是手写 FFI。新增功能优先继续手写，不要为了省事引入 crate（会让 exe 从 ~570 KB 膨胀到数 MB）。
+2. **只有 2 个线程**：主线程跑窗口消息循环 + OSD 动画 + 菜单；另一个 watcher 线程每 2 秒轮询硬件模式（EC / WMI）。不要阻塞键盘钩子回调（`keyboard_hook` 里只做判断 + `PostMessage`）。
+3. **所有硬件写入都要回读校验**：EC / NVAPI / UEFI 写入后必须读回确认，不能只看接口返回值；失败要能回滚（参考 `toggle_geek`）。
+4. **中文路径是 GNU 工具链的雷**：项目目录在 `E:\code\神舟电脑调度器`（非 ASCII），`ld` / `dlltool` 会挂。一律用 `build.bat`（内部 `subst X:` 映射 ASCII 盘符）或在 `X:\` 下运行 cargo。
+5. **发布/同步远端时注意 UTF-8**：在 Git Bash 里把中文直接当命令行参数传给 Windows 版 `curl` 会被转成 GBK，导致 Gitee 简介/Release 说明乱码。远端中文文本一律用 Python `urlencode` 或 JSON（UTF-8）提交。
+
+## 💻 开发环境
+
+### 必需
+
+| 组件 | 版本 / 说明 |
+| --- | --- |
+| 操作系统 | Windows 10 / 11 x64 |
+| Rust 工具链 | `stable-x86_64-pc-windows-gnu`（rustup 安装，见下）|
+| Git | 任意较新版本（Windows 版即可）|
+| 打包 | [Inno Setup 7](https://jrsoftware.org/isdl.php)（仅发版时需要，`ISCC.exe`）|
+
+**不需要**：Visual Studio、Windows SDK、CMake、任何第三方 crate；首次编译即可离线完成（无外部包下载）。
+
+### 安装 Rust（GNU 工具链，免 VS / SDK）
+
+```powershell
+# 方式 A：已有 rustup
+rustup toolchain install stable-x86_64-pc-windows-gnu
+rustup default stable-x86_64-pc-windows-gnu
+
+# 方式 B：全新安装（国内建议用 rsproxy 镜像）
+# 先下载 https://rsproxy.cn/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe
+$env:RUSTUP_DIST_SERVER="https://rsproxy.cn"
+$env:RUSTUP_UPDATE_ROOT="https://rsproxy.cn/rustup"
+.\rustup-init.exe -y --default-host x86_64-pc-windows-gnu --default-toolchain stable --profile minimal
+```
+
+> 为什么选 GNU 而不是默认的 MSVC？GNU 工具链自带 `ld` / `gcc` / `dlltool`，不需要装 Visual Studio C++ 生成工具和 Windows SDK；本项目所有系统库都是手写 `#[link]` 或运行时 `LoadLibrary`，GNU 完全够用。
+
+crates 镜像（当前无依赖，加上以备将来；`%USERPROFILE%\.cargo\config.toml`）：
+
+```toml
+[source.crates-io]
+replace-with = "rsproxy-sparse"
+
+[source.rsproxy-sparse]
+registry = "sparse+https://rsproxy.cn/index/"
+```
+
+### 打包工具
+
+发版才需要：安装 Inno Setup 7 后确认 `C:\Program Files\Inno Setup 7\ISCC.exe` 存在。脚本在 `installer/LiteOSD.iss`，中文语言文件 `installer/ChineseSimplified.isl` 已随仓库提供。
+
+### 可选：逆向分析工具（平时开发用不到）
+
+本项目的协议来自对神舟 Control Center（`C:\Program Files (x86)\ControlCenter`）与本机硬件的黑盒逆向，想继续挖新功能时可能用到：
+
+| 工具 | 用途 |
+| --- | --- |
+| `dotnet` + [ilspycmd](https://www.nuget.org/packages/ilspycmd) | 反编译 `Control Center.exe`（.NET/WPF）：`ilspycmd -t Control_Center.ECManager "Control Center.exe"`。可从 nuget 平铺地址下载 nupkg 解压后 `dotnet tools/net8.0/any/ilspycmd.dll` 直接跑（无需装 SDK，有 .NET 8 运行时即可）|
+| Python + `capstone` | 反汇编 32 位原生 DLL（如 `SysInfo.dll` 的 `NvSetOC` / `SetDisGraphics` 导出函数）|
+| PowerShell P/Invoke 脚本 | 快速验证 EC 端口 / UEFI 变量 / NVAPI：`CreateFileW("\\.\ReadAndWritePort")` + `DeviceIoControl`；`GetFirmwareEnvironmentVariableW`（注意 GUID 传字符串）|
+| `nvidia-smi` | 查看 GPU 当前时钟，辅助验证超频是否生效 |
+
+## 🧑‍💻 IDE 推荐
+
+### 首选：VS Code + rust-analyzer
+
+| 扩展 | 说明 |
+| --- | --- |
+| `rust-lang.rust-analyzer` | 必装：补全、跳转、类型标注 |
+| `tamasfe.even-better-toml` | 编辑 Cargo.toml |
+| `vadimcn.vscode-lldb` | 可选：断点调试（CodeLLDB）|
+| `usernamehw.errorlens` | 可选：行内错误提示 |
+
+**关键设置**：先在终端执行 `subst X: "E:\code\神舟电脑调度器"`，然后 **在 VS Code 中打开 `X:\`**（而不是中文路径）。这样 rust-analyzer / 调试器 / 任务全部看到 ASCII 路径，不受 GNU 工具链中文路径问题影响。
+
+建议的 `.vscode/tasks.json`（可选，自行创建）：
+
+```json
+{
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "build", "type": "shell", "command": "cmd", "args": ["/c", "build.bat"], "problemMatcher": ["$rustc"] }
+  ]
+}
+```
+
+### 备选：RustRover / IntelliJ IDEA Ultimate + Rust 插件
+
+功能更全（重构、调试集成好），同样建议打开 `subst` 后的 `X:\` 目录；Toolchain 选 `stable-x86_64-pc-windows-gnu`。
+
+> Visual Studio 2022 + Rust 扩展也能写，但默认走 MSVC 工具链，与项目的 GNU 构建方式不一致，不推荐。
+
+### 调试小技巧
+
+- 发布配置是 `windows_subsystem = "windows"`（无控制台）。临时调试可把 `src/main.rs` 第一行临时改成 `#![windows_subsystem = "console"]` 用 `println!/eprintln!`；或往 `%TEMP%` 写日志文件（参见历史做法：`OpenOptions::append` 写 `liteosd_dbg.log`）。
+- 断点调试请用 **debug profile**（`cargo build --target x86_64-pc-windows-gnu`）：release 配置开了 `lto + strip + panic=abort`，不适合调试。
+- 测试提权相关功能时注意：**UAC 提升后的进程看不到 `subst` 虚拟盘**，从 `X:\` 运行 exe 会提示「需要权限」——请把 exe 复制到真实路径（如 `C:\Users\Public\liteosd_dev\`）或使用安装版测试。
+
+## 🗺️ 代码导读
+
+### 模块职责
+
+| 文件 | 职责 | 关键入口 / 函数 |
+| --- | --- | --- |
+| `src/main.rs` | 入口、平台识别、托盘菜单、热键、键盘钩子、提权辅助模式、watcher、启动恢复 | `main()`、`show_menu()`、`main_wndproc()`、`keyboard_hook()`、`try_elevated_mode()`、`elevate_run()`、`toggle_geek()`、`restore_on_startup()` |
+| `src/osd.rs` | 分层窗口 OSD：渲染、动画、Toast 样式表 | `Osd::show(Toast)`、`render()`、`look()`、`create_window()` |
+| `src/ec.rs` | 神舟 EC 端口驱动访问：性能模式 + 风扇全速 | `get_mode()`、`set_mode()`、`get_fan_full()`、`set_fan_full()` |
+| `src/dgpu.rs` | 神舟独显直连：UEFI `SaSetup` 读写、显示适配器状态推断 | `apply()`（提权进程内）、`state_display()` |
+| `src/nvapi.rs` | 神舟超频：NVAPI `Get/SetPstates20` | `oc_state()`、`set_oc()`、`is_on()` |
+| `src/wmi.rs` | 联想性能模式：极简 WMI COM 客户端（手写 vtable）| `lenovo_state()`、`lenovo_get_mode()`、`lenovo_set_mode()` |
+| `src/gp.rs` | GDI+ 扁平 API 运行时绑定（`LoadLibrary("gdiplus.dll")` + `GetProcAddress`）| `startup()`、`font_family()`、`make_font()`、各 `Gdip*` 包装 |
+| `src/win.rs` | 手写 Win32 FFI 声明 + 结构体 + 常量 | 各类 `CreateWindowExW` / `UpdateLayeredWindow` / `Reg*` … |
+| `src/tray.rs` | 托盘图标（`Shell_NotifyIconW`）| `add()`、`remove()` |
+| `src/autostart.rs` | 开机自启（HKCU Run）| `is_enabled()`、`set_enabled()` |
+| `src/settings.rs` | HKCU 持久化（`LastHaseeMode` / `LastLenovoMode` / `LastOc` / `LastFanFull`）| `load_*` / `save_*` |
+| `build.rs` | 纯 Rust 生成图标 `assets/app.ico` + 手写带 `.rsrc` 段的 COFF 对象嵌入 exe | `render_png()`、`build_coff_resource()` |
+
+### 启动流程
+
+```text
+main()
+ ├─ try_elevated_mode()          # 含 --elev-dgpu= / --elev-oc= 参数 → 执行敏感写入后 exit(code)
+ ├─ 单实例互斥 Local\LiteOSD_SingleInstance
+ ├─ gp::startup()                # GDI+
+ ├─ 平台识别: ec::get_mode() 成功 → 神舟；否则 wmi::lenovo_state() → 联想
+ ├─ 创建隐藏主窗口(LiteOsdMain) + OSD 分层窗口(LiteOsdPanel)
+ ├─ tray::add() → disable_ime() → restore_on_startup()   # 菜单需要置前台，必须先禁 IME/TSF
+ ├─ SetWindowsHookEx(WH_KEYBOARD_LL) + RegisterHotKey(Ctrl+Alt+Q)
+ ├─ start_mode_watcher()         # 每 2s 轮询硬件模式
+ ├─ SetTimer(TIMER_TRIM, 1000)   # 延迟裁剪工作集
+ └─ 消息循环 GetMessage/Dispatch
+```
+
+### 三条主要数据流
+
+```text
+① 锁定键 OSD：
+   keyboard_hook(WH_KEYBOARD_LL) ──PostMessage(WM_OSD_TOGGLE)──▶ main_wndproc
+   ──▶ osd.show(Toast::Caps/Num) ──render 到 32 位 DIB──▶ SetTimer 15ms 动画
+   ──▶ UpdateLayeredWindow(alpha/位置) ──▶ 结束隐藏 + KillTimer + 裁剪工作集
+
+② 菜单操作：
+   右键托盘 → WM_TRAY → show_menu()（TrackPopupMenu + TPM_RETURNCMD 返回 ID）
+   ──▶ match ID：ec::set_mode / elevate_run("--elev-…") / wmi::lenovo_set_mode
+   ──▶ osd.show(Toast::…) 反馈；改状态时同步 settings::save_*
+
+③ 外部变化（硬件按键 / 厂商软件 / 插拔电）：
+   watcher 线程每 2s 读 ec::get_mode() / wmi::lenovo_get_mode()
+   ──▶ 与 KNOWN_MODE / KNOWN_LENOVO 比较，变了 → 存设置 + PostMessage(WM_MODE_CHANGED / WM_LENOVO_CHANGED)
+   ──▶ main_wndproc → osd.show(Toast::Mode / LenovoMode)
+```
+
+### 提权辅助模式
+
+独显直连（UEFI 变量）与超频（NVAPI `SetPstates20`）需要管理员权限，而程序本体是普通权限常驻托盘：
+
+```text
+主进程  elevate_run("--elev-dgpu=1")
+          └─ ShellExecuteExW(lpVerb="runas", exe, "--elev-dgpu=1", SW_HIDE) + 等待退出码
+               └─ 新进程 main() → try_elevated_mode() → dgpu::apply(true) / nvapi::set_oc(true)
+                    └─ 退出码 0=成功；主进程据此弹 OSD 并更新缓存/注册表
+```
+
+用户取消 UAC → `ShellExecuteExW` 失败 → `elevate_run` 返回 `None` → OSD「需要权限」。
+
+## 🔌 协议层注意事项（改硬件相关代码前必读）
+
+完整协议见 [README · 协议备忘](../README.md#-协议备忘逆向自厂商软件)。容易踩的坑：
+
+- **EC（`ec.rs`）**：所有序列都要先 `SEQ` 进程内锁 + `Global\IO_Mutex` 命名互斥（与 Control Center 串行）；每次操作都是 `Write(108,222)` → `Write(104,cmd)` → 读 `104`；写命令后必须 `read_thermal()` 回读校验（最多重试 6 次）；读失败要 `invalidate_device()` 以便下次重开句柄（驱动重启场景）。
+- **UEFI（`dgpu.rs`）**：`GetFirmwareEnvironmentVariableW` 的 Unicode 版 **`lpGuid` 是 GUID 字符串指针**（`"{72C5E28C-7783-43A1-8767-FAD73FCCAFA4}"`），传二进制 GUID 会返回 87；变量约 1400 字节，读取时缓冲不够会自动扩大；需先启用 `SeSystemEnvironmentPrivilege` 且在管理员进程里。
+- **NVAPI（`nvapi.rs`）**：函数靠 `nvapi_QueryInterface(id)` 取；`GetPstates20` 普通权限可读（`+0x28` 核心偏移、`+0x54` 显存偏移），`SetPstates20` 非管理员返回 `-137`；入参结构 0x1cf8 字节、版本 `0x31CF8`、时钟域 `+0x1C`（0=核心 4=显存）、值 `+0x28`（kHz）。**状态校验一律用 GetPstates20 回读**。
+- **WMI（`wmi.rs`）**：`IWbemServices` 的 vtable 索引不是直觉顺序——`ExecQuery=20`、`ExecMethod=24`（`GetObject=6`）；`IWbemClassObject`：`Get=4 / Put=5 / SpawnInstance=15 / GetMethod=19`；`IEnumWbemClassObject::Next=4`。改动前对照 wbemcli.idl。`SetSmartFanMode` 的入参是 `Param::Int("Data", mode)`（VT_I4）。
+- **IME 注入**：只要对隐藏主窗口调用 `SetForegroundWindow` 或弹菜单，输入法（实测搜狗）就会往进程注入 ~35 MB DLL。`disable_ime()` 在启动时已禁用本进程 IME/TSF 并解绑窗口上下文，**不要删**；如果新增需要置前台的窗口，记得一并 `ImmAssociateContextEx(hwnd, null, 0)`。
+
+## 🧩 常见扩展怎么做
+
+### 新增一个 OSD 提示样式
+
+1. `src/osd.rs` 的 `Toast` 枚举加一个变体（如 `NetTest(bool)`）；
+2. 在 `look()` 的 `match` 里加一条 `Look { glyph, glyph_px, title, subtitle, badge, badge_text, sub }`（文案用 `&'static str`，副标题控制在 ~7 个汉字内以免超出面板宽度 236px）；
+3. 调用 `self.osd.borrow_mut().show(Toast::NetTest(true))` 即可——渲染、动画、淡入淡出、裁剪全部自动复用。
+
+### 新增托盘菜单项
+
+1. `src/main.rs` 顶部加命令 ID（`ID_XXX = 若干`）；
+2. `show_menu()` 里 `AppendMenuW(menu/sub, flags, ID_XXX as usize, label.as_ptr())`（`mark(bool)` 管勾选，`MF_GRAYED` 置灰）；
+3. `match cmd` 里加分支调用处理函数；
+4. 状态类勾选建议“打开菜单时从硬件重新读取”（参考 `build_hasee_menu` 里 `nvapi::is_on()` / `ec::get_fan_full()` / `dgpu::state_display()`）。
+
+### 新增一条 EC 命令
+
+参照 `src/ec.rs` 的 `set_fan_full` 模板：加 `CMD_*` 常量 → 写 `read_xxx(dev)`（循环读直到值合法，最多 10 次）→ 写公开函数（`SEQ.lock` → `lock_io` → `device()` → 写序列（每条命令 `Sleep(10)`）→ 回读校验重试 → `unlock_io`；失败路径 `invalidate_device()`）。协议来自 Control Center 的 `ECManager`，命令号必须对照反编译结果，不要凭空试探未知命令。
+
+### 新增需要管理员的写入操作
+
+1. 新建模块或复用现有模块，提供幂等函数 `apply_xxx(on) -> bool`（内部自己做回读校验）；
+2. `main.rs` 的 `try_elevated_mode()` 加 `--elev-xxx=` 分支，返回退出码（0 成功）；
+3. 主进程处理函数调用 `elevate_run("--elev-xxx=1")`，按 `Some(0)/Some(_)/None` 分别成功 / 失败 / 用户拒绝（OSD `OpFailed` / `NeedAdmin`）。
+4. 若需要开机自动恢复，加一个 `settings.rs` 键 + 在 `restore_on_startup()` 里尝试恢复（提权失败静默）。
+
+### 新增持久化项
+
+`src/settings.rs` 用 `get_dword(name)` / `set_dword(name, v)` 加一组 `load_xxx / save_xxx`，键都在 `HKCU\Software\LiteOSD` 下。
+
+### 修改版本号
+
+只改两处：`Cargo.toml` 的 `version`（菜单「关于 LiteOSD vX.Y.Z」与 OSD 版本提示通过 `env!("CARGO_PKG_VERSION")` 自动跟随）和 `installer/LiteOSD.iss` 的 `#define MyAppVersion`（安装包名与卸载列表显示）。
+
+## ✅ 手动验收清单（发版前）
+
+| # | 场景 | 期望 |
+| --- | --- | --- |
+| 1 | 按 Caps Lock / Num Lock 各两次 | 底部居中 OSD 即时弹出：开=绿 / 关=灰，约 1.5s 淡出，不抢焦点 |
+| 2 | 右键托盘 → 神舟电脑性能模式 → 办公 / 游戏 | 菜单勾选切换，OSD 对应颜色，重开菜单勾选正确 |
+| 3 | `Ctrl+Alt+Q` 连续三次（神舟）| 办公→游戏→狂暴→办公，EC 读回一致 |
+| 4 | 外部改 EC 模式（脚本或 Control Center）| 2 秒内自动弹 OSD 同步 |
+| 5 | 极客模式开 / 关 | 开：`MODE=3 FAN=1` + `NvGetOC=100000` + 紫色 OSD；关：`FAN=2 NvGetOC=0`；失败会回滚 |
+| 6 | 独显直连 / 超频切换 | 提权辅助进程退出码 0，回读一致，OSD 正确；测试完还原原状态 |
+| 7 | 模拟重启（关程序 + 外部改回默认）后启动 | 自动恢复上次模式 / 超频 / 风扇状态并弹 OSD |
+| 8 | 打开菜单后关闭 | 进程内存不增长（无 IME 注入），工作集回落到 < 0.5 MB |
+| 9 | 托盘菜单 | 有「关于 LiteOSD vX.Y.Z」，点击弹版本 OSD；「神舟 / 联想」两个顶级子菜单，不支持方置灰 |
+| 10 | 空闲 5–10 秒 | `Get-Process` CPU 时间增量为 0 |
+
+## 🚀 发版与同步流程
+
+```bash
+# 1. 改版本号（Cargo.toml + installer/LiteOSD.iss）并更新 README 里程碑
+# 2. 编译 + 打包（必须在 ASCII 盘符或 build.bat 下）
+build.bat
+"/c/Program Files/Inno Setup 7/ISCC.exe" "installer\LiteOSD.iss"
+#    产物：dist\LiteOSD-Setup-<版本>.exe
+
+# 3. 安装自测（可选）：卸载旧版 → 静默安装新版 → 看菜单/OSD
+# 4. 提交 + 打 tag
+git add -A && git commit -m "<type>: <说明>"
+git tag -a v<版本> -m "LiteOSD v<版本>"
+
+# 5. 推送 Gitee（令牌在 Gitee 设置 → 安全设置 → 私人令牌，勾选 projects）
+git push "https://<用户名>:<令牌>@gitee.com/<用户名>/LiteOSD.git" main:main refs/tags/v<版本>
+# 6. 推送 GitHub（设备码登录后拿到的令牌）：
+git push "https://x-access-token:<令牌>@github.com/Robot1937/LiteOSD.git" main:main refs/tags/v<版本>
+
+# 7. 两平台各建 Release 并上传安装包附件：
+#    GitHub：POST /repos/{owner}/{repo}/releases + POST uploads.github.com/.../assets?name=...
+#    Gitee ：POST /api/v5/repos/{owner}/{repo}/releases + POST .../releases/{id}/attach_files
+#    ⚠️ 中文 body/description 用 Python urlencode/JSON 提交（UTF-8），不要走 Git Bash 的 curl -d 中文参数
+```
+
+> 凭证安全：令牌只在命令行/临时文件中用完即删，不要写进代码、README、`.git/config` 或提交历史。`git remote` 只放不带凭据的地址（`origin`=GitHub，`gitee`=Gitee）。
+
+## ❓ FAQ
+
+| 现象 | 原因与解决 |
+| --- | --- |
+| `ld: cannot open output file …\xc9\xf1…` / `file format not recognized` | GNU ld 不认中文路径 → 用 `build.bat`（`subst X:`）或从 `X:\` 编译 |
+| `dlltool.exe: program not found` | 旧方案依赖 windows-sys 时的报错；本项目现已零依赖，出现说明引入了需要 raw-dylib 的 crate，改用 `#[link]` 手写 |
+| 切换独显直连/超频提示「需要权限」 | 从 `subst` 盘符运行导致提权进程找不到 exe；复制到真实路径或安装版再试；或 UAC 被取消 |
+| 打开托盘菜单后内存暴涨 30+ MB | IME（搜狗等）注入；确认 `disable_ime()` 在 `tray::add` 之后、菜单首次弹出之前被调用 |
+| Gitee 简介/Release 说明乱码 | 中文经 Windows curl 变 GBK；用 Python UTF-8 重新 PATCH（仓库简介用 `PATCH /repos/{owner}/{repo}` 且需带 `name` 参数；空仓库必须先推代码才能设公开）|
+| 改了 exe 编译失败 `failed to remove file` | 旧进程还在跑 → 先 `taskkill /IM LiteOSD.exe /F` 再编译 |
+| 测试完硬件状态不对 | 还原：EC 模式写回 3 / 风扇全速命令 15 / `--elev-oc=1` 恢复超频 / `--elev-dgpu=1` 恢复独显直连；检查 `HKCU\Software\LiteOSD` 各值 |
+
+---
+
+**Maintainer**: Robot
+**Last Updated**: 2026-12-19

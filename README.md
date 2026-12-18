@@ -13,7 +13,7 @@
   - 联想电脑（WMI `LENOVO_GAMEZONE_DATA`）：安静 / 均衡 / 性能 / 极客
 - 不依赖任何第三方 crate（`Cargo.lock` 无外部包），不用装运行库，开机自启常驻托盘
 
-> **当前进度**：v1.4.1 ✅ | 神舟侧 6 项功能全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB
+> **当前进度**：v1.5.0 ✅ | 神舟侧 6 项功能全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB | 附 [开发手册](docs/DEVELOPMENT.md)
 
 ## ✨ 核心功能
 
@@ -25,7 +25,7 @@
 | ④ | ⚡ 神舟超频模式 | NVAPI `SetPstates20`：核心 +100 MHz / 显存 +400 MHz · 重启自动恢复 |
 | ⑤ | 🚀 神舟极客模式 | 一键 **狂暴 + 风扇全速（EC 14/15/16）+ 超频** 极致性能释放 · 勾选态按实际硬件状态实时计算 |
 | ⑥ | 💻 联想性能模式 | 安静 / 均衡 / 性能 / 极客（`GetSmartFanMode` / `SetSmartFanMode`）· 含 LLT 的安静→性能过渡规避 |
-| ⑦ | 🧰 托盘与菜单 | 「神舟电脑性能模式」「联想电脑性能模式」两个独立顶级子菜单 · 不支持的一方置灰 · 开机自启勾选 · 单实例 |
+| ⑦ | 🧰 托盘与菜单 | 「神舟电脑性能模式」「联想电脑性能模式」两个独立顶级子菜单 · 不支持的一方置灰 · 开机自启勾选 · 「关于 LiteOSD vX.Y.Z」点击弹版本 OSD · 单实例 |
 | ⑧ | ⌨️ 全局热键 | `Ctrl+Alt+Q` 循环切换当前平台模式（神舟：办公→游戏→狂暴→办公；联想：安静→均衡→性能→安静）|
 | ⑨ | 💾 状态持久化 | `HKCU\Software\LiteOSD`：`LastHaseeMode` / `LastLenovoMode` / `LastOc` / `LastFanFull`，开机自动恢复 |
 
@@ -44,6 +44,7 @@
 └── 极客模式
 ──────────
 ✓ 开机自启
+关于 LiteOSD v1.5.0          ← 点击弹 OSD 显示当前版本
 ──────────
 退出
 ```
@@ -119,6 +120,8 @@
 神舟电脑调度器/                       ← 项目根（本地路径，仓库名 LiteOSD）
 ├── README.md                        ← 本文件
 ├── LICENSE                          ← MIT
+├── docs/
+│   └── DEVELOPMENT.md               ← 开发手册（环境 / IDE / 代码导读 / 扩展指南 / 发版流程）
 ├── Cargo.toml / Cargo.lock          ← 无 external crates
 ├── build.bat                        ← 一键编译（自动 subst X: 映射 ASCII 盘符）
 ├── build.rs                         ← 生成图标 assets/app.ico + 手写 COFF .rsrc 资源嵌入 exe
@@ -158,6 +161,7 @@
 | 托盘右键 → 联想电脑性能模式 | 安静 / 均衡 / 性能 / 极客 |
 | 全局热键 `Ctrl+Alt+Q` | 循环切换当前检测到的平台模式（开机自启后全局生效）|
 | 托盘左键单击 | 预览当前 Caps Lock 状态 |
+| 托盘右键 → 关于 LiteOSD vX.Y.Z | 点击后 OSD 提示当前版本号（编译期取自 `Cargo.toml`）|
 | 托盘右键 → 开机自启 / 退出 | 切换 HKCU Run 自启项 / 退出程序 |
 
 **权限说明**
@@ -212,6 +216,8 @@ subst X: /d
 
 产物：`target\x86_64-pc-windows-gnu\release\LiteOSD.exe`
 
+> 📚 新开发者请先读 **[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)**：环境搭建、IDE 配置（VS Code + rust-analyzer / RustRover）、代码导读、扩展指南、手动验收清单与发版流程。
+
 打包安装程序（需要 Inno Setup 7 的 `ISCC.exe`）：
 
 ```bash
@@ -230,6 +236,7 @@ iscc installer\LiteOSD.iss
 | v1.3.1 | 2026-12-18 | 托盘菜单拆分为「神舟电脑性能模式」「联想电脑性能模式」两个独立顶级子菜单 |
 | v1.4.0 | 2026-12-18 | 神舟极客模式（狂暴 + 风扇全速 + 超频）+ 联想极客模式（SmartFanMode 4）|
 | v1.4.1 | 2026-12-19 | 神舟狂暴 / 极客模式取消电源适配器门控 |
+| v1.5.0 | 2026-12-19 | 托盘菜单新增「关于 LiteOSD vX.Y.Z」版本查看（点击弹版本 OSD）+ 新增开发手册 `docs/DEVELOPMENT.md` |
 
 ## 🌐 仓库
 

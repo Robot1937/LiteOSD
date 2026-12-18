@@ -1,8 +1,8 @@
 [package]
 name = "lite-osd"
-version = "1.2.0"
+version = "1.5.0"
 edition = "2021"
-description = "轻量级 Caps Lock / Num Lock OSD 指示器"
+description = "轻量 OSD + 性能模式调度（神舟/联想）"
 build = "build.rs"
 
 [[bin]]

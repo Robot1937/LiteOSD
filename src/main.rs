@@ -29,6 +29,7 @@ const TIMER_TRIM: usize = 2;
 
 const ID_AUTOSTART: u32 = 1;
 const ID_EXIT: u32 = 2;
+const ID_ABOUT: u32 = 3;
 const ID_MODE_OFFICE: u32 = 11;
 const ID_MODE_GAMING: u32 = 12;
 const ID_MODE_TURBO: u32 = 13;
@@ -453,8 +454,10 @@ impl App {
 
             let flags = MF_STRING | if autostart::is_enabled() { MF_CHECKED } else { 0 };
             let autostart_label = wide("开机自启");
+            let about_label = wide(&format!("关于 LiteOSD v{}", env!("CARGO_PKG_VERSION")));
             let exit_label = wide("退出");
             AppendMenuW(menu, flags, ID_AUTOSTART as usize, autostart_label.as_ptr());
+            AppendMenuW(menu, MF_STRING, ID_ABOUT as usize, about_label.as_ptr());
             AppendMenuW(menu, MF_SEPARATOR, 0, core::ptr::null());
             AppendMenuW(menu, MF_STRING, ID_EXIT as usize, exit_label.as_ptr());
 
@@ -488,6 +491,9 @@ impl App {
                 ID_LENOVO_GEEK => self.apply_lenovo_mode(4),
                 ID_AUTOSTART => {
                     autostart::set_enabled(!autostart::is_enabled());
+                }
+                ID_ABOUT => {
+                    self.osd.borrow_mut().show(Toast::About);
                 }
                 ID_EXIT => {
                     PostMessageW(self.hwnd, WM_CLOSE, 0, 0);

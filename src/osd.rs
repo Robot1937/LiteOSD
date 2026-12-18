@@ -46,6 +46,9 @@ const COL_WARN_SUB: u32 = 0xFFFBBF24;
 const COL_MODE_GEEK: u32 = 0xFF6D38E8;
 const COL_MODE_GEEK_SUB: u32 = 0xFFC4B5FD;
 
+/// 版本号来自 Cargo.toml（cargo 编译期注入）
+pub const VERSION_TAG: &str = concat!("v", env!("CARGO_PKG_VERSION"));
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Toast {
     Caps(bool),
@@ -66,6 +69,8 @@ pub enum Toast {
     Geek(bool),
     /// 极客模式需接通电源
     GeekBlocked,
+    /// 关于 / 当前版本
+    About,
     /// 提权被拒绝 / 取消
     NeedAdmin,
     /// 写入失败
@@ -215,6 +220,15 @@ fn look(toast: Toast) -> Look {
             badge: COL_OFF_BADGE,
             badge_text: COL_OFF_BADGE_TEXT,
             sub: COL_WARN_SUB,
+        },
+        Toast::About => Look {
+            glyph: "i",
+            glyph_px: 30.0,
+            title: "LiteOSD",
+            subtitle: VERSION_TAG,
+            badge: COL_MODE_OFFICE,
+            badge_text: COL_ON_BADGE_TEXT,
+            sub: COL_MODE_OFFICE_SUB,
         },
         Toast::NeedAdmin => Look {
             glyph: "!",
