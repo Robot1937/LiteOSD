@@ -112,6 +112,7 @@ registry = "sparse+https://rsproxy.cn/index/"
 | `src/dgpu.rs` | 神舟独显直连：UEFI `SaSetup` 读写、显示适配器状态推断 | `apply()`（提权进程内）、`state_display()` |
 | `src/nvapi.rs` | 神舟超频：NVAPI `Get/SetPstates20` | `oc_state()`、`set_oc()`、`is_on()` |
 | `src/wmi.rs` | 联想性能模式：极简 WMI COM 客户端（手写 vtable）| `lenovo_state()`、`lenovo_get_mode()`、`lenovo_set_mode()` |
+| `src/power.rs` | Windows 电源模式（overlay）联动：`powrprof.dll` 动态解析 | `sync_hasee(mode)`、`sync_lenovo(mode)` |
 | `src/gp.rs` | GDI+ 扁平 API 运行时绑定（`LoadLibrary("gdiplus.dll")` + `GetProcAddress`）| `startup()`、`font_family()`、`make_font()`、各 `Gdip*` 包装 |
 | `src/win.rs` | 手写 Win32 FFI 声明 + 结构体 + 常量 | 各类 `CreateWindowExW` / `UpdateLayeredWindow` / `Reg*` … |
 | `src/tray.rs` | 托盘图标（`Shell_NotifyIconW`）| `add()`、`remove()` |
@@ -146,11 +147,12 @@ main()
 ② 菜单操作：
    右键托盘 → WM_TRAY → show_menu()（TrackPopupMenu + TPM_RETURNCMD 返回 ID）
    ──▶ match ID：ec::set_mode / elevate_run("--elev-…") / wmi::lenovo_set_mode
+   ──▶ 成功后 power::sync_hasee / sync_lenovo 联动 Windows 电源模式（overlay）
    ──▶ osd.show(Toast::…) 反馈；改状态时同步 settings::save_*
 
 ③ 外部变化（硬件按键 / 厂商软件 / 插拔电）：
    watcher 线程每 2s 读 ec::get_mode() / wmi::lenovo_get_mode()
-   ──▶ 与 KNOWN_MODE / KNOWN_LENOVO 比较，变了 → 存设置 + PostMessage(WM_MODE_CHANGED / WM_LENOVO_CHANGED)
+   ──▶ 与 KNOWN_MODE / KNOWN_LENOVO 比较，变了 → 存设置 + power::sync_* + PostMessage(WM_MODE_CHANGED / WM_LENOVO_CHANGED)
    ──▶ main_wndproc → osd.show(Toast::Mode / LenovoMode)
 ```
 
@@ -176,6 +178,7 @@ main()
 - **NVAPI（`nvapi.rs`）**：函数靠 `nvapi_QueryInterface(id)` 取；`GetPstates20` 普通权限可读（`+0x28` 核心偏移、`+0x54` 显存偏移），`SetPstates20` 非管理员返回 `-137`；入参结构 0x1cf8 字节、版本 `0x31CF8`、时钟域 `+0x1C`（0=核心 4=显存）、值 `+0x28`（kHz）。**状态校验一律用 GetPstates20 回读**。
 - **WMI（`wmi.rs`）**：`IWbemServices` 的 vtable 索引不是直觉顺序——`ExecQuery=20`、`ExecMethod=24`（`GetObject=6`）；`IWbemClassObject`：`Get=4 / Put=5 / SpawnInstance=15 / GetMethod=19`；`IEnumWbemClassObject::Next=4`。改动前对照 wbemcli.idl。`SetSmartFanMode` 的入参是 `Param::Int("Data", mode)`（VT_I4）。
 - **IME 注入**：只要对隐藏主窗口调用 `SetForegroundWindow` 或弹菜单，输入法（实测搜狗）就会往进程注入 ~35 MB DLL。`disable_ime()` 在启动时已禁用本进程 IME/TSF 并解绑窗口上下文，**不要删**；如果新增需要置前台的窗口，记得一并 `ImmAssociateContextEx(hwnd, null, 0)`。
+- **Windows 电源模式（`power.rs`）**：`powrprof.dll` 的 `PowerSetActiveOverlayScheme(GUID)` 按值传 16 字节 GUID（Rust `extern "system"` 与 MS x64 ABI 一致），成功返回 0；平衡 `00000000-0000-0000-0000-000000000000`、最佳性能 `ded574b5-45a0-4f42-8737-46345c09c238`。函数缺失（旧系统）时静默跳过，不要弹窗打扰。验证方法：查注册表 `HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\ActiveOverlayAcPowerScheme`。
 
 ## 🧩 常见扩展怎么做
 
@@ -225,6 +228,7 @@ main()
 | 8 | 打开菜单后关闭 | 进程内存不增长（无 IME 注入），工作集回落到 < 0.5 MB |
 | 9 | 托盘菜单 | 有「关于 LiteOSD vX.Y.Z」，点击弹版本 OSD；「神舟 / 联想」两个顶级子菜单，不支持方置灰 |
 | 10 | 空闲 5–10 秒 | `Get-Process` CPU 时间增量为 0 |
+| 11 | Windows 电源模式联动 | 切狂暴 / 极客 → `ActiveOverlayAcPowerScheme` 变 `ded574b5-…`（最佳性能）；切办公 → 全 0（平衡）；游戏不改动；外部切换与开机恢复同样联动 |
 
 ## 🚀 发版与同步流程
 

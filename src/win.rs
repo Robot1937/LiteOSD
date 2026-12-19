@@ -169,6 +169,7 @@ pub struct SHELLEXECUTEINFOW {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct GUID {
     pub data1: u32,
     pub data2: u16,

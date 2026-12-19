@@ -6,6 +6,7 @@ mod ec;
 mod gp;
 mod nvapi;
 mod osd;
+mod power;
 mod settings;
 mod tray;
 mod wmi;
@@ -213,6 +214,7 @@ impl App {
                     self.fan_full.set(false);
                     settings::save_fan_full(false);
                 }
+                power::sync_hasee(target);
                 self.osd.borrow_mut().show(Toast::Mode(target));
             }
             Err(_) => self.osd.borrow_mut().show(Toast::ModeFailed),
@@ -235,6 +237,7 @@ impl App {
         if apply_lenovo_raw(target) {
             KNOWN_LENOVO.store(target, Ordering::Relaxed);
             settings::save_lenovo_mode(target);
+            power::sync_lenovo(target);
             self.osd.borrow_mut().show(Toast::LenovoMode(target));
         } else {
             self.osd.borrow_mut().show(Toast::OpFailed);
@@ -341,6 +344,7 @@ impl App {
             settings::save_hasee_mode(3);
             self.fan_full.set(true);
             settings::save_fan_full(true);
+            power::sync_hasee(3);
             self.osd.borrow_mut().show(Toast::Geek(true));
         } else {
             // 关闭：风扇恢复正常 + 关闭超频（性能档位保持当前）
@@ -604,6 +608,7 @@ fn restore_last_mode(app: &App) {
     }
     if ec::set_mode(saved).is_ok() {
         KNOWN_MODE.store(saved, Ordering::Relaxed);
+        power::sync_hasee(saved);
         app.osd.borrow_mut().show(Toast::Mode(saved));
     }
 }
@@ -624,6 +629,7 @@ fn restore_last_lenovo_mode(app: &App) {
     }
     if apply_lenovo_raw(saved) {
         KNOWN_LENOVO.store(saved, Ordering::Relaxed);
+        power::sync_lenovo(saved);
         app.osd.borrow_mut().show(Toast::LenovoMode(saved));
     }
 }
@@ -672,6 +678,7 @@ fn start_mode_watcher(hwnd: HWND, hasee: bool, lenovo: bool) {
                 if mode != KNOWN_MODE.load(Ordering::Relaxed) {
                     KNOWN_MODE.store(mode, Ordering::Relaxed);
                     settings::save_hasee_mode(mode);
+                    power::sync_hasee(mode);
                     unsafe { PostMessageW(main_hwnd as HWND, WM_MODE_CHANGED, mode as usize, 0) };
                 }
             }
@@ -681,6 +688,7 @@ fn start_mode_watcher(hwnd: HWND, hasee: bool, lenovo: bool) {
                 if mode != KNOWN_LENOVO.load(Ordering::Relaxed) {
                     KNOWN_LENOVO.store(mode, Ordering::Relaxed);
                     settings::save_lenovo_mode(mode);
+                    power::sync_lenovo(mode);
                     unsafe { PostMessageW(main_hwnd as HWND, WM_LENOVO_CHANGED, mode as usize, 0) };
                 }
             }

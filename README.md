@@ -13,7 +13,7 @@
   - 联想电脑（WMI `LENOVO_GAMEZONE_DATA`）：安静 / 均衡 / 性能 / 极客
 - 不依赖任何第三方 crate（`Cargo.lock` 无外部包），不用装运行库，开机自启常驻托盘
 
-> **当前进度**：v1.5.0 ✅ | 神舟侧 6 项功能全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB | 附 [开发手册](docs/DEVELOPMENT.md)
+> **当前进度**：v1.6.0 ✅ | 神舟侧 6 项功能全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB | 附 [开发手册](docs/DEVELOPMENT.md)
 
 ## ✨ 核心功能
 
@@ -28,6 +28,7 @@
 | ⑦ | 🧰 托盘与菜单 | 「神舟电脑性能模式」「联想电脑性能模式」两个独立顶级子菜单 · 不支持的一方置灰 · 开机自启勾选 · 「关于 LiteOSD vX.Y.Z」点击弹版本 OSD · 单实例 |
 | ⑧ | ⌨️ 全局热键 | `Ctrl+Alt+Q` 循环切换当前平台模式（神舟：办公→游戏→狂暴→办公；联想：安静→均衡→性能→安静）|
 | ⑨ | 💾 状态持久化 | `HKCU\Software\LiteOSD`：`LastHaseeMode` / `LastLenovoMode` / `LastOc` / `LastFanFull`，开机自动恢复 |
+| ⑩ | 🔋 Windows 电源模式联动 | 切狂暴 / 极客 / 联想性能 / 极客 → Windows「最佳性能」· 切办公 / 安静 → 「平衡」· 游戏 / 均衡不改动 · 外部切换与开机恢复同步联动 |
 
 ### 托盘菜单布局
 
@@ -69,6 +70,7 @@
 
 - **性能模式**：每 2 秒读一次 EC，硬件按键 / Control Center 等外部改动也会弹 OSD 同步；记住上次选择，启动时自动切回
 - **极客模式勾选状态** = 当前是否「狂暴 + 风扇全速 + 超频」三者同时成立，实时反映硬件而非软件记忆
+- **Windows 电源模式联动**：切到狂暴 / 极客 → Windows 电源模式设为「最佳性能」；切到办公 → 恢复「平衡」；游戏不改动
 
 #### 联想电脑（未检测到神舟 EC 且 WMI 存在 `LENOVO_GAMEZONE_DATA` 时）
 
@@ -82,6 +84,7 @@
 | 极客模式 | 4 | 紫色「极」/ 自定义释放 | 即 LLT 的 GodMode（自定义模式）槽位，电池供电时不可选（与 LLT 一致）|
 
 - 支持 `GetSmartFanMode` / `SetSmartFanMode(Data)` / `IsSupportSmartFan`，含 LLT 的安静→性能过渡规避（先切均衡等 500 ms 再切性能）
+- **Windows 电源模式联动**：切到性能 / 极客 → 「最佳性能」；切到安静 → 「平衡」；均衡不改动
 - ⚠️ 说明：LLT 的 GodMode 在模式 4 之后还会额外写入自定义风扇曲线与 CPU/GPU 功耗参数（依赖机型能力数据），本程序只做 EC 模式切换——极客模式的风扇/功耗行为沿用 EC 中已有的自定义配置（默认值或此前由 LLT 写入的配置）
 - ⚠️ 联想分支未在联想真机上验证（开发机为神舟）；WMI 调用链路已用同代码路径的 `StdRegProv` 自检测试通过
 
@@ -110,6 +113,7 @@
 | 固件变量 | UEFI `SaSetup`（`Get/SetFirmwareEnvironmentVariableW` + `SeSystemEnvironmentPrivilege`）|
 | 显卡超频 | NVAPI（`nvapi64.dll` + `nvapi_QueryInterface`）|
 | 联想模式 | 手写 WMI COM 客户端（vtable 调用，对照 Wine `wbemcli.idl` 核对索引）|
+| 电源模式联动 | `powrprof.dll` 的 `PowerSetActiveOverlayScheme`（运行时 `LoadLibrary` 解析，缺失时静默跳过）|
 | 提权 | `ShellExecuteExW("runas")` 自提权辅助进程（`--elev-dgpu` / `--elev-oc`）|
 | 打包 | Inno Setup 7（中文向导，含开机自启任务与卸载）|
 | 构建 | `cargo build --release --target x86_64-pc-windows-gnu`（GNU 工具链，免 VS / Windows SDK）|
@@ -137,6 +141,7 @@
     ├── dgpu.rs                      ← 神舟独显直连：UEFI SaSetup 读写 + 显示适配器推断
     ├── nvapi.rs                     ← 神舟超频模式：NVAPI Get/SetPstates20
     ├── wmi.rs                       ← 联想性能模式：极简 WMI COM 客户端（纯 FFI）
+    ├── power.rs                     ← Windows 电源模式联动：powrprof overlay API
     ├── gp.rs                        ← GDI+ 扁平 API 运行时绑定
     ├── win.rs                       ← 手写最小 Win32 FFI（无 windows-sys 依赖）
     ├── tray.rs                      ← 托盘图标
@@ -151,7 +156,7 @@
 | GitHub Releases | https://github.com/Robot1937/LiteOSD/releases |
 | Gitee Releases | https://gitee.com/robot1937/LiteOSD/releases |
 
-下载 `LiteOSD-Setup-1.5.0.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
+下载 `LiteOSD-Setup-1.6.0.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
 
 ## 🎮 使用说明
 
@@ -163,6 +168,7 @@
 | 托盘左键单击 | 预览当前 Caps Lock 状态 |
 | 托盘右键 → 关于 LiteOSD vX.Y.Z | 点击后 OSD 提示当前版本号（编译期取自 `Cargo.toml`）|
 | 托盘右键 → 开机自启 / 退出 | 切换 HKCU Run 自启项 / 退出程序 |
+| 模式联动 Windows 电源模式 | 神舟狂暴 / 极客、联想性能 / 极客 → 「最佳性能」；神舟办公 / 联想安静 → 「平衡」；游戏 / 均衡不改动 |
 
 **权限说明**
 
@@ -174,7 +180,8 @@
 **已知限制**
 
 - 神舟狂暴/极客模式在电池下是否生效由 EC 固件决定：固件接受则正常切换，拒绝则回读校验不过、OSD 提示「切换失败」并保持原模式（未在断电状态下实测）
-- 联想侧只切 WMI 模式，未做 LLT 的自定义风扇曲线/功耗参数与 Windows 电源计划联动
+- 联想侧只切 WMI 模式，未做 LLT 的自定义风扇曲线/功耗参数联动
+- Windows 电源模式联动依赖 Win11 的 overlay API（`PowerSetActiveOverlayScheme`），旧版系统缺失该导出时静默跳过；只写入当前供电状态对应的电源模式
 - 独显直连切换后需要你自行重启电脑才会应用
 
 ## 🔌 协议备忘（逆向自厂商软件）
@@ -183,6 +190,7 @@
 - **神舟独显直连**：`GetFirmwareEnvironmentVariableW("SaSetup", "{72C5E28C-7783-43A1-8767-FAD73FCCAFA4}", buf, 3000)` —— **Unicode 版 lpGuid 是 GUID 字符串而非二进制指针**；变量约 1400 字节，改 `[0xB1]`/`[0xB7]` 后 `SetFirmwareEnvironmentVariableW` 写回；需 `SeSystemEnvironmentPrivilege` + 管理员
 - **神舟超频**：NVAPI `nvapi_QueryInterface`：`NvAPI_Initialize(0x0150E828)`、`NvAPI_EnumPhysicalGPUs(0xE5AC921F)`、`NvAPI_GPU_GetPstates20(0x6FF81213)`、`NvAPI_GPU_SetPstates20(0x0F4DAE6B)`；结构 0x1cf8 字节、版本 0x31CF8；入参时钟域 `+0x1C`（0=核心 4=显存）与值 `+0x28`（kHz），出参核心偏移 `+0x28`、显存偏移 `+0x54`；写入需管理员（非管理员返回 -137）
 - **联想**：`root\WMI` → 查询 `LENOVO_GAMEZONE_DATA` 实例 → `GetSmartFanMode` / `SetSmartFanMode(Data)` / `IsSupportSmartFan`；`IWbemServices` vtable 索引务必对照 `wbemcli.idl`（`ExecQuery`=20、`ExecMethod`=24）
+- **Windows 电源模式**：`powrprof.dll!PowerSetActiveOverlayScheme(GUID)` 运行时解析；平衡 `00000000-0000-0000-0000-000000000000`、最佳性能 `ded574b5-45a0-4f42-8737-46345c09c238`、最佳能效 `961cc777-2547-4f9d-8174-7d86181b8a7a`（本程序未用）；可在 `HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\ActiveOverlayAcPowerScheme` 验证结果
 
 ## 🧪 实测验证摘要
 
@@ -198,6 +206,7 @@
 | 极客模式 | 开启后 EC `MODE=3 FAN=1` + `NvGetOC=100000`，紫色 OSD；模拟重启后三项自动恢复；关闭后 `FAN=2 / NvGetOC=0`；已还原 |
 | 托盘菜单 | 两个独立顶级子菜单；选中项勾选与硬件一致；点击外部正常关闭；菜单关闭后工作集 420 KB、无输入法注入 |
 | 联想 WMI 链路 | 本机正确判定为非联想；同代码路径调用 `StdRegProv.GetStringValue` 返回 0，证明连接/查询/带参 ExecMethod/出参读取全通 |
+| Windows 电源模式联动 | `Ctrl+Alt+Q` 3→1→2→3：切到办公后 `ActiveOverlayAcPowerScheme` 变为平衡 GUID，切游戏保持不变，切回狂暴变回最佳性能 GUID（`rc=0`）|
 
 ## 🔨 源码编译
 
@@ -237,6 +246,7 @@ iscc installer\LiteOSD.iss
 | v1.4.0 | 2026-12-18 | 神舟极客模式（狂暴 + 风扇全速 + 超频）+ 联想极客模式（SmartFanMode 4）|
 | v1.4.1 | 2026-12-19 | 神舟狂暴 / 极客模式取消电源适配器门控 |
 | v1.5.0 | 2026-12-19 | 托盘菜单新增「关于 LiteOSD vX.Y.Z」版本查看（点击弹版本 OSD）+ 新增开发手册 `docs/DEVELOPMENT.md` |
+| v1.6.0 | 2026-12-19 | 联动 Windows 电源模式：狂暴 / 极客 / 联想性能 / 极客 → 最佳性能，办公 / 安静 → 平衡 |
 
 ## 🌐 仓库
 
