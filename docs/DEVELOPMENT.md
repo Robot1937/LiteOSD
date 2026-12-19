@@ -114,6 +114,7 @@ registry = "sparse+https://rsproxy.cn/index/"
 | `src/wmi.rs` | 联想性能模式：极简 WMI COM 客户端（手写 vtable）| `lenovo_state()`、`lenovo_get_mode()`、`lenovo_set_mode()` |
 | `src/power.rs` | Windows 电源模式（overlay）联动：`powrprof.dll` 动态解析 | `sync_hasee(mode)`、`sync_lenovo(mode)` |
 | `src/lang.rs` | 界面语言（中文 / English）全局原子标志 | `is_en()`、`set_en()`、`t(zh, en)` |
+| `src/ime.rs` | 输入法中英文状态探测（IMM32，只读前台窗口）| `query_chinese()` |
 | `src/gp.rs` | GDI+ 扁平 API 运行时绑定（`LoadLibrary("gdiplus.dll")` + `GetProcAddress`）| `startup()`、`font_family()`、`make_font()`、各 `Gdip*` 包装 |
 | `src/win.rs` | 手写 Win32 FFI 声明 + 结构体 + 常量 | 各类 `CreateWindowExW` / `UpdateLayeredWindow` / `Reg*` … |
 | `src/tray.rs` | 托盘图标（`Shell_NotifyIconW`）| `add()`、`remove()` |
@@ -155,6 +156,12 @@ main()
    watcher 线程每 2s 读 ec::get_mode() / wmi::lenovo_get_mode()
    ──▶ 与 KNOWN_MODE / KNOWN_LENOVO 比较，变了 → 存设置 + power::sync_* + PostMessage(WM_MODE_CHANGED / WM_LENOVO_CHANGED)
    ──▶ main_wndproc → osd.show(Toast::Mode / LenovoMode)
+
+④ 输入法中英文 OSD：
+   keyboard_hook（Shift 单按 / Ctrl+Space / Win+Space）或 ime_win_event（SetWinEventHook IME 事件）
+   ──▶ PostMessage(WM_IME_CHECK) → SetTimer(TIMER_IME, 80ms)  # 等输入法处理完按键
+   ──▶ ime::query_chinese() → 与 IME_KNOWN 比较 → 变了则 osd.show(Toast::Ime(zh))
+   ──▶ 启动时先查一次初始化 IME_KNOWN，不弹 OSD
 ```
 
 ### 提权辅助模式
@@ -180,6 +187,7 @@ main()
 - **WMI（`wmi.rs`）**：`IWbemServices` 的 vtable 索引不是直觉顺序——`ExecQuery=20`、`ExecMethod=24`（`GetObject=6`）；`IWbemClassObject`：`Get=4 / Put=5 / SpawnInstance=15 / GetMethod=19`；`IEnumWbemClassObject::Next=4`。改动前对照 wbemcli.idl。`SetSmartFanMode` 的入参是 `Param::Int("Data", mode)`（VT_I4）。
 - **IME 注入**：只要对隐藏主窗口调用 `SetForegroundWindow` 或弹菜单，输入法（实测搜狗）就会往进程注入 ~35 MB DLL。`disable_ime()` 在启动时已禁用本进程 IME/TSF 并解绑窗口上下文，**不要删**；如果新增需要置前台的窗口，记得一并 `ImmAssociateContextEx(hwnd, null, 0)`。
 - **Windows 电源模式（`power.rs`）**：`powrprof.dll` 的 `PowerSetActiveOverlayScheme(GUID)` 按值传 16 字节 GUID（Rust `extern "system"` 与 MS x64 ABI 一致），成功返回 0；平衡 `00000000-0000-0000-0000-000000000000`、最佳性能 `ded574b5-45a0-4f42-8737-46345c09c238`。函数缺失（旧系统）时静默跳过，不要弹窗打扰。验证方法：查注册表 `HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\ActiveOverlayAcPowerScheme`。
+- **输入法状态（`ime.rs`）**：不要在本进程调用 `ImmGetContext` / TSF（会诱发 IME 注入）。正确做法：`GetKeyboardLayout(前台线程)` 判中文布局（`0x0804/0x0404/0x0C04/0x1004`），中文布局下 `ImmGetDefaultIMEWnd(前台窗口)` → `SendMessageTimeoutW(ime, WM_IME_CONTROL, IMC_GETCONVERSIONMODE, 0, SMTO_ABORTIFHUNG, 100, &r)`，`r & 1`（`IME_CMODE_NATIVE`）为 1 即中文（Sogou 实测中文 `0x401`、英文 `0x0`）。键盘钩子先于 IME 收到按键，必须延迟 ~80ms 再查询；`SetWinEventHook(0x80..0x82)` 回调只负责 PostMessage。
 
 ## 🧩 常见扩展怎么做
 
@@ -239,6 +247,7 @@ main()
 | 10 | 空闲 5–10 秒 | `Get-Process` CPU 时间增量为 0 |
 | 11 | Windows 电源模式联动 | 切狂暴 / 极客 → `ActiveOverlayAcPowerScheme` 变 `ded574b5-…`（最佳性能）；切办公 → 全 0（平衡）；游戏不改动；外部切换与开机恢复同样联动 |
 | 12 | 中英文切换 | 菜单「显示语言 → English」：OSD 立即弹 `Language / English`，重开菜单全英文，托盘提示更新；重启后保持；切回「中文」恢复 |
+| 13 | 输入法中英文 OSD | 在任意输入框按 Shift 单按 / Ctrl+Space / Win+Space：中文 → 蓝色「中 / 中文」，英文 → 灰色「英 / 英文」；不输入文字、不抢焦点；English 界面显示 `EN / Input Method / English` |
 
 ## 🚀 发版与同步流程
 

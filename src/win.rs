@@ -21,10 +21,13 @@ pub type HGDIOBJ = *mut c_void;
 pub type HBRUSH = *mut c_void;
 pub type PCWSTR = *const u16;
 pub type PWSTR = *mut u16;
+pub type HWINEVENTHOOK = *mut c_void;
+pub type HKL = *mut c_void;
 
 pub type WNDPROC = Option<unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT>;
 pub type HOOKPROC = Option<unsafe extern "system" fn(i32, WPARAM, LPARAM) -> LRESULT>;
 pub type TIMERPROC = Option<unsafe extern "system" fn(HWND, u32, usize, u32)>;
+pub type WINEVENTPROC = Option<unsafe extern "system" fn(HWINEVENTHOOK, u32, HWND, i32, i32, u32, u32)>;
 
 #[repr(C)]
 pub struct POINT {
@@ -243,6 +246,22 @@ pub const WH_KEYBOARD_LL: i32 = 13;
 pub const HC_ACTION: i32 = 0;
 pub const VK_CAPITAL: u32 = 0x14;
 pub const VK_NUMLOCK: u32 = 0x90;
+pub const VK_CONTROL: u32 = 0x11;
+pub const VK_MENU: u32 = 0x12;
+pub const VK_SPACE: u32 = 0x20;
+pub const VK_LWIN: u32 = 0x5B;
+pub const VK_RWIN: u32 = 0x5C;
+pub const VK_LSHIFT: u32 = 0xA0;
+pub const VK_RSHIFT: u32 = 0xA1;
+pub const WM_KEYUP: u32 = 0x0101;
+pub const WM_SYSKEYUP: u32 = 0x0105;
+pub const WM_IME_CONTROL: u32 = 0x0283;
+pub const IMC_GETCONVERSIONMODE: usize = 0x0001;
+pub const SMTO_ABORTIFHUNG: u32 = 0x0002;
+pub const EVENT_OBJECT_IME_SHOW: u32 = 0x0080;
+pub const EVENT_OBJECT_IME_CHANGE: u32 = 0x0082;
+pub const WINEVENT_OUTOFCONTEXT: u32 = 0x0000;
+pub const WINEVENT_SKIPOWNPROCESS: u32 = 0x0002;
 
 pub const ULW_ALPHA: u32 = 2;
 pub const AC_SRC_OVER: u8 = 0;
@@ -418,6 +437,29 @@ extern "system" {
         lpDisplayDevice: *mut DISPLAY_DEVICEW,
         dwFlags: u32,
     ) -> BOOL;
+    pub fn GetForegroundWindow() -> HWND;
+    pub fn GetWindowThreadProcessId(hWnd: HWND, lpdwProcessId: *mut u32) -> u32;
+    pub fn GetKeyboardLayout(idThread: u32) -> HKL;
+    pub fn GetAsyncKeyState(vKey: i32) -> i16;
+    pub fn SendMessageTimeoutW(
+        hWnd: HWND,
+        Msg: u32,
+        wParam: WPARAM,
+        lParam: LPARAM,
+        fuFlags: u32,
+        uTimeout: u32,
+        lpdwResult: *mut usize,
+    ) -> LRESULT;
+    pub fn SetWinEventHook(
+        eventMin: u32,
+        eventMax: u32,
+        hmodWinEventProc: HMODULE,
+        pfnWinEventProc: WINEVENTPROC,
+        idProcess: u32,
+        idThread: u32,
+        dwFlags: u32,
+    ) -> HWINEVENTHOOK;
+    pub fn UnhookWinEvent(hWinEventHook: HWINEVENTHOOK) -> BOOL;
 }
 
 #[link(name = "shell32")]

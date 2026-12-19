@@ -4,6 +4,7 @@ mod autostart;
 mod dgpu;
 mod ec;
 mod gp;
+mod ime;
 mod lang;
 mod nvapi;
 mod osd;
@@ -14,7 +15,7 @@ mod wmi;
 mod win;
 
 use core::ptr::null_mut;
-use core::sync::atomic::{AtomicIsize, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering};
 use std::cell::{Cell, RefCell};
 use std::mem::size_of;
 use std::time::Duration;
@@ -26,8 +27,10 @@ const WM_TRAY: u32 = WM_APP + 1;
 const WM_OSD_TOGGLE: u32 = WM_APP + 2;
 const WM_MODE_CHANGED: u32 = WM_APP + 3;
 const WM_LENOVO_CHANGED: u32 = WM_APP + 4;
+const WM_IME_CHECK: u32 = WM_APP + 5;
 
 const TIMER_TRIM: usize = 2;
+const TIMER_IME: usize = 3;
 
 const ID_AUTOSTART: u32 = 1;
 const ID_EXIT: u32 = 2;
@@ -52,6 +55,28 @@ const POLL_MS: u64 = 2000;
 static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
 static KNOWN_MODE: AtomicU8 = AtomicU8::new(0);
 static KNOWN_LENOVO: AtomicU8 = AtomicU8::new(0);
+/// 输入法状态缓存：0=未知 1=英文 2=中文
+static IME_KNOWN: AtomicU8 = AtomicU8::new(0);
+/// 本次 Shift 按下期间是否未按其他键（用于识别 Shift 单按切换中英文）
+static SHIFT_TAP: AtomicBool = AtomicBool::new(false);
+
+fn post_ime_check() {
+    let hwnd = MAIN_HWND.load(Ordering::Relaxed) as HWND;
+    if !hwnd.is_null() {
+        unsafe {
+            PostMessageW(hwnd, WM_IME_CHECK, 0, 0);
+        }
+    }
+}
+
+fn any_modifier_down() -> bool {
+    unsafe {
+        (GetAsyncKeyState(VK_CONTROL as i32) as u16 & 0x8000) != 0
+            || (GetAsyncKeyState(VK_MENU as i32) as u16 & 0x8000) != 0
+            || (GetAsyncKeyState(VK_LWIN as i32) as u16 & 0x8000) != 0
+            || (GetAsyncKeyState(VK_RWIN as i32) as u16 & 0x8000) != 0
+    }
+}
 
 pub fn trim_working_set() {
     unsafe {
@@ -212,6 +237,16 @@ impl App {
         settings::save_lang(en);
         tray::refresh_tip(self);
         self.osd.borrow_mut().show(Toast::Lang(en));
+    }
+
+    fn check_ime(&self) {
+        if let Some(zh) = ime::query_chinese() {
+            let v = if zh { 2u8 } else { 1u8 };
+            if IME_KNOWN.load(Ordering::Relaxed) != v {
+                IME_KNOWN.store(v, Ordering::Relaxed);
+                self.osd.borrow_mut().show(Toast::Ime(zh));
+            }
+        }
     }
 
     fn apply_mode(&self, target: u8) {
@@ -607,6 +642,16 @@ unsafe extern "system" fn main_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             }
             0
         }
+        WM_IME_CHECK => {
+            // 钩子先于输入法收到按键，延迟一点再读取真实状态
+            unsafe { SetTimer(hwnd, TIMER_IME, 80, None) };
+            0
+        }
+        WM_TIMER if wparam == TIMER_IME => {
+            unsafe { KillTimer(hwnd, TIMER_IME) };
+            app.check_ime();
+            0
+        }
         WM_TIMER if wparam == TIMER_TRIM => {
             KillTimer(hwnd, TIMER_TRIM);
             trim_working_set();
@@ -633,9 +678,13 @@ unsafe extern "system" fn main_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
 unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
         let wp = wparam as u32;
+        let kb = &*(lparam as *const KBDLLHOOKSTRUCT);
+        let vk = kb.vkCode;
         if wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN {
-            let kb = &*(lparam as *const KBDLLHOOKSTRUCT);
-            let vk = kb.vkCode;
+            let is_shift = vk == VK_LSHIFT as u32 || vk == VK_RSHIFT as u32;
+            if !is_shift {
+                SHIFT_TAP.store(false, Ordering::Relaxed);
+            }
             if vk == VK_CAPITAL as u32 || vk == VK_NUMLOCK as u32 {
                 let hwnd = MAIN_HWND.load(Ordering::Relaxed) as HWND;
                 if !hwnd.is_null() {
@@ -643,10 +692,41 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
                     let on = (GetKeyState(vk as i32) & 1) == 0;
                     PostMessageW(hwnd, WM_OSD_TOGGLE, vk as usize, on as isize);
                 }
+            } else if is_shift {
+                SHIFT_TAP.store(true, Ordering::Relaxed);
+            } else if vk == VK_SPACE as u32 {
+                if (GetAsyncKeyState(VK_CONTROL as i32) as u16 & 0x8000) != 0
+                    || (GetAsyncKeyState(VK_LWIN as i32) as u16 & 0x8000) != 0
+                    || (GetAsyncKeyState(VK_RWIN as i32) as u16 & 0x8000) != 0
+                {
+                    post_ime_check();
+                }
+            }
+        } else if wp == WM_KEYUP || wp == WM_SYSKEYUP {
+            if vk == VK_LSHIFT as u32 || vk == VK_RSHIFT as u32 {
+                let alone = SHIFT_TAP.swap(false, Ordering::Relaxed);
+                if alone {
+                    let other = if vk == VK_LSHIFT as u32 { VK_RSHIFT } else { VK_LSHIFT };
+                    if (GetAsyncKeyState(other as i32) as u16 & 0x8000) == 0 && !any_modifier_down() {
+                        post_ime_check();
+                    }
+                }
             }
         }
     }
     CallNextHookEx(null_mut(), code, wparam, lparam)
+}
+
+unsafe extern "system" fn ime_win_event(
+    _hook: HWINEVENTHOOK,
+    _event: u32,
+    _hwnd: HWND,
+    _id_object: i32,
+    _id_child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    post_ime_check();
 }
 
 /// 启动时恢复上次选择的神舟性能模式（重启后 EC 会回落到固件默认值）。
@@ -766,6 +846,9 @@ fn main() {
         }
 
         lang::set_en(settings::load_lang().unwrap_or(false));
+        if let Some(zh) = ime::query_chinese() {
+            IME_KNOWN.store(if zh { 2 } else { 1 }, Ordering::Relaxed);
+        }
 
         if !gp::startup() {
             return;
@@ -846,6 +929,15 @@ fn main() {
         restore_on_startup(app);
 
         let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), hinst, 0);
+        let ime_hook = SetWinEventHook(
+            EVENT_OBJECT_IME_SHOW,
+            EVENT_OBJECT_IME_CHANGE,
+            null_mut(),
+            Some(ime_win_event),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        );
         let hotkey_ok = RegisterHotKey(hwnd, HOTKEY_CYCLE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_Q) != 0;
         app.hotkey_ok.set(hotkey_ok);
         start_mode_watcher(hwnd, hasee, lenovo);
@@ -861,6 +953,9 @@ fn main() {
         MAIN_HWND.store(0, Ordering::Relaxed);
         if !hook.is_null() {
             UnhookWindowsHookEx(hook);
+        }
+        if !ime_hook.is_null() {
+            UnhookWinEvent(ime_hook);
         }
         if hotkey_ok {
             UnregisterHotKey(hwnd, HOTKEY_CYCLE);

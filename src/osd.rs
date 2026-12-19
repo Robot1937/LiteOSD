@@ -78,6 +78,8 @@ pub enum Toast {
     OpFailed,
     /// 界面语言切换：false=中文 true=English
     Lang(bool),
+    /// 输入法中英文状态：true=中文 false=英文
+    Ime(bool),
 }
 
 struct Look {
@@ -242,6 +244,25 @@ fn look(toast: Toast) -> Look {
             badge: COL_MODE_OFFICE,
             badge_text: COL_ON_BADGE_TEXT,
             sub: COL_MODE_OFFICE_SUB,
+        },
+        Toast::Ime(zh) => Look {
+            glyph: if zh {
+                "中"
+            } else if lang::is_en() {
+                "EN"
+            } else {
+                "英"
+            },
+            glyph_px: if !zh && lang::is_en() { 24.0 } else { 27.0 },
+            title: lang::t("输入法", "Input Method"),
+            subtitle: if zh {
+                lang::t("中文", "Chinese")
+            } else {
+                lang::t("英文", "English")
+            },
+            badge: if zh { COL_MODE_OFFICE } else { COL_OFF_BADGE },
+            badge_text: if zh { COL_ON_BADGE_TEXT } else { COL_OFF_BADGE_TEXT },
+            sub: if zh { COL_MODE_OFFICE_SUB } else { COL_OFF_SUB },
         },
         Toast::Lang(en) => Look {
             glyph: if en { "En" } else { "中" },

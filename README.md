@@ -13,7 +13,7 @@
   - 联想电脑（WMI `LENOVO_GAMEZONE_DATA`）：安静 / 均衡 / 性能 / 极客
 - 不依赖任何第三方 crate（`Cargo.lock` 无外部包），不用装运行库，开机自启常驻托盘
 
-> **当前进度**：v1.7.0 ✅ | 神舟侧 6 项功能全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB | 附 [开发手册](docs/DEVELOPMENT.md)
+> **当前进度**：v1.8.0 ✅ | 神舟侧 6 项功能全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB | 附 [开发手册](docs/DEVELOPMENT.md)
 
 ## ✨ 核心功能
 
@@ -30,6 +30,7 @@
 | ⑨ | 💾 状态持久化 | `HKCU\Software\LiteOSD`：`LastHaseeMode` / `LastLenovoMode` / `LastOc` / `LastFanFull` / `Lang`，开机自动恢复 |
 | ⑩ | 🔋 Windows 电源模式联动 | 切狂暴 / 极客 / 联想性能 / 极客 → Windows「最佳性能」· 切办公 / 安静 → 「平衡」· 游戏 / 均衡不改动 · 外部切换与开机恢复同步联动 |
 | ⑪ | 🌐 中英文切换 | 菜单「显示语言 › 中文 / English」· 菜单、OSD、托盘提示全部双语 · 选择持久化到 `HKCU\Software\LiteOSD\Lang` |
+| ⑫ | 🔤 输入法中英文 OSD | 输入法切中/英时底部弹提示：蓝色「中 / 中文」/ 灰色「英 / 英文」· 支持 Shift 单按、Ctrl+Space、Win+Space 与 IME WinEvent · 只读前台状态不注入 IME |
 
 ### 托盘菜单布局
 
@@ -117,6 +118,7 @@
 | 显卡超频 | NVAPI（`nvapi64.dll` + `nvapi_QueryInterface`）|
 | 联想模式 | 手写 WMI COM 客户端（vtable 调用，对照 Wine `wbemcli.idl` 核对索引）|
 | 电源模式联动 | `powrprof.dll` 的 `PowerSetActiveOverlayScheme`（运行时 `LoadLibrary` 解析，缺失时静默跳过）|
+| 输入法状态 | `imm32.dll` 的 `ImmGetDefaultIMEWnd` + `WM_IME_CONTROL(IMC_GETCONVERSIONMODE)`（运行时解析，只读前台 IME 窗口）|
 | 提权 | `ShellExecuteExW("runas")` 自提权辅助进程（`--elev-dgpu` / `--elev-oc`）|
 | 打包 | Inno Setup 7（中文向导，含开机自启任务与卸载）|
 | 构建 | `cargo build --release --target x86_64-pc-windows-gnu`（GNU 工具链，免 VS / Windows SDK）|
@@ -146,6 +148,7 @@
     ├── wmi.rs                       ← 联想性能模式：极简 WMI COM 客户端（纯 FFI）
     ├── power.rs                     ← Windows 电源模式联动：powrprof overlay API
     ├── lang.rs                      ← 界面语言（中文 / English）全局开关与文案选择
+    ├── ime.rs                       ← 输入法中英文状态探测（IMM32，只读前台窗口）
     ├── gp.rs                        ← GDI+ 扁平 API 运行时绑定
     ├── win.rs                       ← 手写最小 Win32 FFI（无 windows-sys 依赖）
     ├── tray.rs                      ← 托盘图标
@@ -160,7 +163,7 @@
 | GitHub Releases | https://github.com/Robot1937/LiteOSD/releases |
 | Gitee Releases | https://gitee.com/robot1937/LiteOSD/releases |
 
-下载 `LiteOSD-Setup-1.7.0.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
+下载 `LiteOSD-Setup-1.8.0.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
 
 ## 🎮 使用说明
 
@@ -174,6 +177,7 @@
 | 托盘右键 → 开机自启 / 退出 | 切换 HKCU Run 自启项 / 退出程序 |
 | 模式联动 Windows 电源模式 | 神舟狂暴 / 极客、联想性能 / 极客 → 「最佳性能」；神舟办公 / 联想安静 → 「平衡」；游戏 / 均衡不改动 |
 | 托盘右键 → 显示语言 | 子菜单选「中文」或「English」，即时刻切换菜单、OSD、托盘提示语言并记住选择 |
+| 输入法中英文切换（Shift 单按 / Ctrl+Space / Win+Space） | 底部自动弹 OSD：中文=蓝色键帽「中」+「中文」；英文=灰色键帽「英」+「英文」（English 界面为 `EN / Input Method / English`）|
 
 **权限说明**
 
@@ -187,6 +191,7 @@
 - 神舟狂暴/极客模式在电池下是否生效由 EC 固件决定：固件接受则正常切换，拒绝则回读校验不过、OSD 提示「切换失败」并保持原模式（未在断电状态下实测）
 - 联想侧只切 WMI 模式，未做 LLT 的自定义风扇曲线/功耗参数联动
 - Windows 电源模式联动依赖 Win11 的 overlay API（`PowerSetActiveOverlayScheme`），旧版系统缺失该导出时静默跳过；只写入当前供电状态对应的电源模式
+- 输入法状态通过 IMM32 读取前台窗口的默认 IME 窗口，纯 TSF 且不兼容 IMM32 的输入法可能无法读取（静默跳过、不误弹）；鼠标点击输入法状态栏切换依赖输入法派发 IME WinEvent，未派发时不会弹 OSD
 - 独显直连切换后需要你自行重启电脑才会应用
 
 ## 🔌 协议备忘（逆向自厂商软件）
@@ -196,6 +201,7 @@
 - **神舟超频**：NVAPI `nvapi_QueryInterface`：`NvAPI_Initialize(0x0150E828)`、`NvAPI_EnumPhysicalGPUs(0xE5AC921F)`、`NvAPI_GPU_GetPstates20(0x6FF81213)`、`NvAPI_GPU_SetPstates20(0x0F4DAE6B)`；结构 0x1cf8 字节、版本 0x31CF8；入参时钟域 `+0x1C`（0=核心 4=显存）与值 `+0x28`（kHz），出参核心偏移 `+0x28`、显存偏移 `+0x54`；写入需管理员（非管理员返回 -137）
 - **联想**：`root\WMI` → 查询 `LENOVO_GAMEZONE_DATA` 实例 → `GetSmartFanMode` / `SetSmartFanMode(Data)` / `IsSupportSmartFan`；`IWbemServices` vtable 索引务必对照 `wbemcli.idl`（`ExecQuery`=20、`ExecMethod`=24）
 - **Windows 电源模式**：`powrprof.dll!PowerSetActiveOverlayScheme(GUID)` 运行时解析；平衡 `00000000-0000-0000-0000-000000000000`、最佳性能 `ded574b5-45a0-4f42-8737-46345c09c238`、最佳能效 `961cc777-2547-4f9d-8174-7d86181b8a7a`（本程序未用）；可在 `HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\ActiveOverlayAcPowerScheme` 验证结果
+- **输入法状态**：`GetKeyboardLayout(前台线程)` 判断是否中文布局（0804 / 0404 / 0C04 / 1004）；中文布局下取 `ImmGetDefaultIMEWnd(前台窗口)` 的句柄，发 `WM_IME_CONTROL` + `IMC_GETCONVERSIONMODE`，返回值的 `IME_CMODE_NATIVE (0x1)` 位为 1 即中文（独立探针实测：Sogou 中文 `0x401` / 英文 `0x0`）；切换事件来自键盘钩子（Shift 单按、Ctrl+Space、Win+Space）与 `SetWinEventHook(0x80..0x82, EVENT_OBJECT_IME_*)`
 
 ## 🧪 实测验证摘要
 
@@ -213,6 +219,7 @@
 | 联想 WMI 链路 | 本机正确判定为非联想；同代码路径调用 `StdRegProv.GetStringValue` 返回 0，证明连接/查询/带参 ExecMethod/出参读取全通 |
 | Windows 电源模式联动 | `Ctrl+Alt+Q` 3→1→2→3：切到办公后 `ActiveOverlayAcPowerScheme` 变为平衡 GUID，切游戏保持不变，切回狂暴变回最佳性能 GUID（`rc=0`）|
 | 中英文切换 | `Lang=1` 启动后 OSD 截图检查：英文 Office / Gaming / Turbo 文案完整无溢出；`Lang` 持久化读写正常；切回中文默认正常 |
+| 输入法中英文 OSD | 本机 Sogou 实测 Shift 单按：中文 `0x401` ⇄ 英文 `0x0`，OSD 分别显示蓝色「中 / 中文」与灰色「英 / 英文」；English 界面显示 `EN / Input Method / English`，截图检查无溢出 |
 
 ## 🔨 源码编译
 
@@ -254,6 +261,7 @@ iscc installer\LiteOSD.iss
 | v1.5.0 | 2026-12-19 | 托盘菜单新增「关于 LiteOSD vX.Y.Z」版本查看（点击弹版本 OSD）+ 新增开发手册 `docs/DEVELOPMENT.md` |
 | v1.6.0 | 2026-12-19 | 联动 Windows 电源模式：狂暴 / 极客 / 联想性能 / 极客 → 最佳性能，办公 / 安静 → 平衡 |
 | v1.7.0 | 2026-12-19 | 中英文切换：菜单「显示语言」子菜单，菜单 / OSD / 托盘提示双语并持久化 |
+| v1.8.0 | 2026-12-19 | 输入法中英文状态 OSD：切中/英时蓝色「中」/ 灰色「英」提示（Shift 单按、Ctrl+Space、Win+Space、IME WinEvent）|
 
 ## 🌐 仓库
 
