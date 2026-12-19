@@ -57,6 +57,10 @@ static KNOWN_MODE: AtomicU8 = AtomicU8::new(0);
 static KNOWN_LENOVO: AtomicU8 = AtomicU8::new(0);
 /// 输入法状态缓存：0=未知 1=英文 2=中文
 static IME_KNOWN: AtomicU8 = AtomicU8::new(0);
+/// 一次切换触发时的基准状态（触发瞬间采样，用于捕捉随后的真实状态跳变）
+static IME_BASE: AtomicU8 = AtomicU8::new(0);
+/// 采样窗口剩余次数（70ms/次，共约 560ms）；0 表示当前没有采样窗口
+static IME_TICKS: AtomicU8 = AtomicU8::new(0);
 /// 本次 Shift 按下期间是否未按其他键（用于识别 Shift 单按切换中英文）
 static SHIFT_TAP: AtomicBool = AtomicBool::new(false);
 
@@ -237,16 +241,6 @@ impl App {
         settings::save_lang(en);
         tray::refresh_tip(self);
         self.osd.borrow_mut().show(Toast::Lang(en));
-    }
-
-    fn check_ime(&self) {
-        if let Some(zh) = ime::query_chinese() {
-            let v = if zh { 2u8 } else { 1u8 };
-            if IME_KNOWN.load(Ordering::Relaxed) != v {
-                IME_KNOWN.store(v, Ordering::Relaxed);
-                self.osd.borrow_mut().show(Toast::Ime(zh));
-            }
-        }
     }
 
     fn apply_mode(&self, target: u8) {
@@ -643,13 +637,47 @@ unsafe extern "system" fn main_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             0
         }
         WM_IME_CHECK => {
-            // 钩子先于输入法收到按键，延迟一点再读取真实状态
-            unsafe { SetTimer(hwnd, TIMER_IME, 80, None) };
+            // 触发瞬间先记录基准状态（此时输入法多半尚未翻转），
+            // 随后用短采样窗口捕捉真实跳变，避免因输入法延迟或缓存过期漏报
+            let base = match ime::query_chinese() {
+                Some(true) => 2u8,
+                Some(false) => 1u8,
+                None => 0u8,
+            };
+            IME_BASE.store(base, Ordering::Relaxed);
+            IME_TICKS.store(8, Ordering::Relaxed);
+            unsafe { SetTimer(hwnd, TIMER_IME, 70, None) };
             0
         }
         WM_TIMER if wparam == TIMER_IME => {
-            unsafe { KillTimer(hwnd, TIMER_IME) };
-            app.check_ime();
+            let remaining = IME_TICKS.load(Ordering::Relaxed);
+            if remaining == 0 {
+                unsafe { KillTimer(hwnd, TIMER_IME) };
+                return 0;
+            }
+            let observed = ime::query_chinese().map(|zh| if zh { 2u8 } else { 1u8 });
+            if let Some(v) = observed {
+                let base = IME_BASE.load(Ordering::Relaxed);
+                let known = IME_KNOWN.load(Ordering::Relaxed);
+                if known == 0 || v != known || (base != 0 && v != base) {
+                    IME_KNOWN.store(v, Ordering::Relaxed);
+                    IME_BASE.store(v, Ordering::Relaxed);
+                    IME_TICKS.store(0, Ordering::Relaxed);
+                    unsafe { KillTimer(hwnd, TIMER_IME) };
+                    app.osd.borrow_mut().show(Toast::Ime(v == 2));
+                    return 0;
+                }
+            }
+            if remaining <= 1 {
+                if let Some(v) = observed {
+                    IME_KNOWN.store(v, Ordering::Relaxed);
+                    IME_BASE.store(v, Ordering::Relaxed);
+                }
+                IME_TICKS.store(0, Ordering::Relaxed);
+                unsafe { KillTimer(hwnd, TIMER_IME) };
+            } else {
+                IME_TICKS.store(remaining - 1, Ordering::Relaxed);
+            }
             0
         }
         WM_TIMER if wparam == TIMER_TRIM => {
@@ -824,6 +852,12 @@ fn start_mode_watcher(hwnd: HWND, hasee: bool, lenovo: bool) {
                     power::sync_lenovo(mode);
                     unsafe { PostMessageW(main_hwnd as HWND, WM_LENOVO_CHANGED, mode as usize, 0) };
                 }
+            }
+        }
+        // 静默校准输入法缓存：鼠标点击等未被捕获的切换后，避免缓存过期导致下一次不弹 OSD
+        if IME_TICKS.load(Ordering::Relaxed) == 0 {
+            if let Some(zh) = ime::query_chinese() {
+                IME_KNOWN.store(if zh { 2 } else { 1 }, Ordering::Relaxed);
             }
         }
     });

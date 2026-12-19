@@ -13,7 +13,7 @@
   - 联想电脑（WMI `LENOVO_GAMEZONE_DATA`）：安静 / 均衡 / 性能 / 极客
 - 不依赖任何第三方 crate（`Cargo.lock` 无外部包），不用装运行库，开机自启常驻托盘
 
-> **当前进度**：v1.8.1 ✅ | 神舟侧 6 项功能全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB | 附 [开发手册](docs/DEVELOPMENT.md)
+> **当前进度**：v1.8.2 ✅ | 神舟侧 6 项功能全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB | 附 [开发手册](docs/DEVELOPMENT.md)
 
 ## ✨ 核心功能
 
@@ -163,7 +163,7 @@
 | GitHub Releases | https://github.com/Robot1937/LiteOSD/releases |
 | Gitee Releases | https://gitee.com/robot1937/LiteOSD/releases |
 
-下载 `LiteOSD-Setup-1.8.1.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
+下载 `LiteOSD-Setup-1.8.2.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
 
 ## 🎮 使用说明
 
@@ -219,7 +219,7 @@
 | 联想 WMI 链路 | 本机正确判定为非联想；同代码路径调用 `StdRegProv.GetStringValue` 返回 0，证明连接/查询/带参 ExecMethod/出参读取全通 |
 | Windows 电源模式联动 | `Ctrl+Alt+Q` 3→1→2→3：切到办公后 `ActiveOverlayAcPowerScheme` 变为平衡 GUID，切游戏保持不变，切回狂暴变回最佳性能 GUID（`rc=0`）|
 | 中英文切换 | `Lang=1` 启动后 OSD 截图检查：英文 Office / Gaming / Turbo 文案完整无溢出；`Lang` 持久化读写正常；未设置 `Lang` 时按系统语言（本机 zh-CN → 中文）|
-| 输入法中英文 OSD | 本机 Sogou 实测 Shift 单按：中文 `0x401` ⇄ 英文 `0x0`，OSD 分别显示蓝色「中 / 中文」与灰色「英 / 英文」；English 界面显示 `EN / Input Method / English`，截图检查无溢出 |
+| 输入法中英文 OSD | 本机 Sogou 实测 Shift 单按：中文 `0x401` ⇄ 英文 `0x0`，OSD 分别显示蓝色「中 / 中文」与灰色「英 / 英文」；English 界面显示 `EN / Input Method / English`，截图检查无溢出；连续 6 次切换每次均立即弹 OSD（采样窗口 + 缓存校准修复偶发需按两次）|
 
 ## 🔨 源码编译
 
@@ -263,6 +263,7 @@ iscc installer\LiteOSD.iss
 | v1.7.0 | 2026-12-19 | 中英文切换：菜单「显示语言」子菜单，菜单 / OSD / 托盘提示双语并持久化 |
 | v1.8.0 | 2026-12-19 | 输入法中英文状态 OSD：切中/英时蓝色「中」/ 灰色「英」提示（Shift 单按、Ctrl+Space、Win+Space、IME WinEvent）|
 | v1.8.1 | 2026-12-19 | 显示语言默认跟随系统语言（中文系统→中文，其他语言→English），保留用户手动选择覆盖 |
+| v1.8.2 | 2026-12-19 | 修复输入法中英文 OSD 偶发需按两次 Shift 才显示（基准采样 + 560ms 采样窗口 + 缓存静默校准）|
 
 ## 🌐 仓库
 

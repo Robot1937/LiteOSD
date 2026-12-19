@@ -159,8 +159,10 @@ main()
 
 ④ 输入法中英文 OSD：
    keyboard_hook（Shift 单按 / Ctrl+Space / Win+Space）或 ime_win_event（SetWinEventHook IME 事件）
-   ──▶ PostMessage(WM_IME_CHECK) → SetTimer(TIMER_IME, 80ms)  # 等输入法处理完按键
-   ──▶ ime::query_chinese() → 与 IME_KNOWN 比较 → 变了则 osd.show(Toast::Ime(zh))
+   ──▶ PostMessage(WM_IME_CHECK)：立即采样基准状态 IME_BASE
+   ──▶ SetTimer(TIMER_IME, 70ms) ×8（约 560ms 采样窗口）：每次 ime::query_chinese()
+        与 IME_BASE / IME_KNOWN 比较，捕捉到真实跳变 → osd.show(Toast::Ime(zh)) 并结束窗口
+   ──▶ watcher 线程每 2s 静默把 IME_KNOWN 校准为实际状态（防鼠标切换等漏事件导致缓存过期）
    ──▶ 启动时先查一次初始化 IME_KNOWN，不弹 OSD
 ```
 
@@ -187,7 +189,7 @@ main()
 - **WMI（`wmi.rs`）**：`IWbemServices` 的 vtable 索引不是直觉顺序——`ExecQuery=20`、`ExecMethod=24`（`GetObject=6`）；`IWbemClassObject`：`Get=4 / Put=5 / SpawnInstance=15 / GetMethod=19`；`IEnumWbemClassObject::Next=4`。改动前对照 wbemcli.idl。`SetSmartFanMode` 的入参是 `Param::Int("Data", mode)`（VT_I4）。
 - **IME 注入**：只要对隐藏主窗口调用 `SetForegroundWindow` 或弹菜单，输入法（实测搜狗）就会往进程注入 ~35 MB DLL。`disable_ime()` 在启动时已禁用本进程 IME/TSF 并解绑窗口上下文，**不要删**；如果新增需要置前台的窗口，记得一并 `ImmAssociateContextEx(hwnd, null, 0)`。
 - **Windows 电源模式（`power.rs`）**：`powrprof.dll` 的 `PowerSetActiveOverlayScheme(GUID)` 按值传 16 字节 GUID（Rust `extern "system"` 与 MS x64 ABI 一致），成功返回 0；平衡 `00000000-0000-0000-0000-000000000000`、最佳性能 `ded574b5-45a0-4f42-8737-46345c09c238`。函数缺失（旧系统）时静默跳过，不要弹窗打扰。验证方法：查注册表 `HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\ActiveOverlayAcPowerScheme`。
-- **输入法状态（`ime.rs`）**：不要在本进程调用 `ImmGetContext` / TSF（会诱发 IME 注入）。正确做法：`GetKeyboardLayout(前台线程)` 判中文布局（`0x0804/0x0404/0x0C04/0x1004`），中文布局下 `ImmGetDefaultIMEWnd(前台窗口)` → `SendMessageTimeoutW(ime, WM_IME_CONTROL, IMC_GETCONVERSIONMODE, 0, SMTO_ABORTIFHUNG, 100, &r)`，`r & 1`（`IME_CMODE_NATIVE`）为 1 即中文（Sogou 实测中文 `0x401`、英文 `0x0`）。键盘钩子先于 IME 收到按键，必须延迟 ~80ms 再查询；`SetWinEventHook(0x80..0x82)` 回调只负责 PostMessage。
+- **输入法状态（`ime.rs`）**：不要在本进程调用 `ImmGetContext` / TSF（会诱发 IME 注入）。正确做法：`GetKeyboardLayout(前台线程)` 判中文布局（`0x0804/0x0404/0x0C04/0x1004`），中文布局下 `ImmGetDefaultIMEWnd(前台窗口)` → `SendMessageTimeoutW(ime, WM_IME_CONTROL, IMC_GETCONVERSIONMODE, 0, SMTO_ABORTIFHUNG, 100, &r)`，`r & 1`（`IME_CMODE_NATIVE`）为 1 即中文（Sogou 实测中文 `0x401`、英文 `0x0`）。键盘钩子先于 IME 收到按键，**不能只延迟一次查询**（Sogou 约 44ms 翻转，系统繁忙时更晚，且启动/鼠标切换可能让缓存过期导致“按两次才显示”）：必须在 WM_IME_CHECK 先记基准 `IME_BASE`，再用 70ms×8 采样窗口比较基准与 `IME_KNOWN`，并由 watcher 每 2s 静默校准。`SetWinEventHook(0x80..0x82)` 回调只负责 PostMessage。
 
 ## 🧩 常见扩展怎么做
 
