@@ -347,6 +347,7 @@ extern "system" {
     pub fn GetCommandLineW() -> PCWSTR;
     pub fn GetExitCodeProcess(hProcess: HANDLE, lpExitCode: *mut u32) -> BOOL;
     pub fn GetSystemPowerStatus(lpSystemPowerStatus: *mut SYSTEM_POWER_STATUS) -> BOOL;
+    pub fn GetUserDefaultUILanguage() -> u16;
     // 注意：Unicode 版本的 lpGuid 是 GUID 字符串（如 "{8BE4DF61-...}"），不是二进制 GUID 指针
     pub fn GetFirmwareEnvironmentVariableW(
         lpName: PCWSTR,

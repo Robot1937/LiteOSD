@@ -113,7 +113,7 @@ registry = "sparse+https://rsproxy.cn/index/"
 | `src/nvapi.rs` | 神舟超频：NVAPI `Get/SetPstates20` | `oc_state()`、`set_oc()`、`is_on()` |
 | `src/wmi.rs` | 联想性能模式：极简 WMI COM 客户端（手写 vtable）| `lenovo_state()`、`lenovo_get_mode()`、`lenovo_set_mode()` |
 | `src/power.rs` | Windows 电源模式（overlay）联动：`powrprof.dll` 动态解析 | `sync_hasee(mode)`、`sync_lenovo(mode)` |
-| `src/lang.rs` | 界面语言（中文 / English）全局原子标志 | `is_en()`、`set_en()`、`t(zh, en)` |
+| `src/lang.rs` | 界面语言（中文 / English）全局原子标志；默认跟随系统 UI 语言 | `is_en()`、`set_en()`、`t(zh, en)`、`default_en()` |
 | `src/ime.rs` | 输入法中英文状态探测（IMM32，只读前台窗口）| `query_chinese()` |
 | `src/gp.rs` | GDI+ 扁平 API 运行时绑定（`LoadLibrary("gdiplus.dll")` + `GetProcAddress`）| `startup()`、`font_family()`、`make_font()`、各 `Gdip*` 包装 |
 | `src/win.rs` | 手写 Win32 FFI 声明 + 结构体 + 常量 | 各类 `CreateWindowExW` / `UpdateLayeredWindow` / `Reg*` … |
@@ -221,6 +221,8 @@ main()
 
 ### 新增界面文案（多语言）
 
+默认语言：未手动选择（`HKCU\Software\LiteOSD\Lang` 不存在）时按 `GetUserDefaultUILanguage()` 判断——主语言 ID 为 `LANG_CHINESE (0x04)` 用中文，其余语言一律 English；用户通过菜单选择后写入 `Lang` 覆盖默认。
+
 所有用户可见文案都必须同时给出中文和英文：
 
 - 菜单 / 托盘提示：用 `lang::t("中文", "English")` 包一层再 `wide(...)`；
@@ -246,7 +248,7 @@ main()
 | 9 | 托盘菜单 | 有「关于 LiteOSD vX.Y.Z」，点击弹版本 OSD；「神舟 / 联想」两个顶级子菜单，不支持方置灰 |
 | 10 | 空闲 5–10 秒 | `Get-Process` CPU 时间增量为 0 |
 | 11 | Windows 电源模式联动 | 切狂暴 / 极客 → `ActiveOverlayAcPowerScheme` 变 `ded574b5-…`（最佳性能）；切办公 → 全 0（平衡）；游戏不改动；外部切换与开机恢复同样联动 |
-| 12 | 中英文切换 | 菜单「显示语言 → English」：OSD 立即弹 `Language / English`，重开菜单全英文，托盘提示更新；重启后保持；切回「中文」恢复 |
+| 12 | 中英文切换 | 删除 `HKCU\Software\LiteOSD\Lang` 后启动：跟随系统显示语言（中文系统→中文，其他语言→English）；菜单选 English：OSD 弹 `Language / English`，菜单/托盘提示全英文，写入 `Lang=1` 重启保持；切回「中文」恢复 |
 | 13 | 输入法中英文 OSD | 在任意输入框按 Shift 单按 / Ctrl+Space / Win+Space：中文 → 蓝色「中 / 中文」，英文 → 灰色「英 / 英文」；不输入文字、不抢焦点；English 界面显示 `EN / Input Method / English` |
 
 ## 🚀 发版与同步流程

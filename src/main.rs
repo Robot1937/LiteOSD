@@ -845,7 +845,8 @@ fn main() {
             return;
         }
 
-        lang::set_en(settings::load_lang().unwrap_or(false));
+        // 用户手动选择过语言则用保存值；否则跟随系统显示语言（中文→中文，其余→英文）
+        lang::set_en(settings::load_lang().unwrap_or_else(lang::default_en));
         if let Some(zh) = ime::query_chinese() {
             IME_KNOWN.store(if zh { 2 } else { 1 }, Ordering::Relaxed);
         }

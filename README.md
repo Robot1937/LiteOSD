@@ -13,7 +13,7 @@
   - 联想电脑（WMI `LENOVO_GAMEZONE_DATA`）：安静 / 均衡 / 性能 / 极客
 - 不依赖任何第三方 crate（`Cargo.lock` 无外部包），不用装运行库，开机自启常驻托盘
 
-> **当前进度**：v1.8.0 ✅ | 神舟侧 6 项功能全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB | 附 [开发手册](docs/DEVELOPMENT.md)
+> **当前进度**：v1.8.1 ✅ | 神舟侧 6 项功能全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB | 附 [开发手册](docs/DEVELOPMENT.md)
 
 ## ✨ 核心功能
 
@@ -29,7 +29,7 @@
 | ⑧ | ⌨️ 全局热键 | `Ctrl+Alt+Q` 循环切换当前平台模式（神舟：办公→游戏→狂暴→办公；联想：安静→均衡→性能→安静）|
 | ⑨ | 💾 状态持久化 | `HKCU\Software\LiteOSD`：`LastHaseeMode` / `LastLenovoMode` / `LastOc` / `LastFanFull` / `Lang`，开机自动恢复 |
 | ⑩ | 🔋 Windows 电源模式联动 | 切狂暴 / 极客 / 联想性能 / 极客 → Windows「最佳性能」· 切办公 / 安静 → 「平衡」· 游戏 / 均衡不改动 · 外部切换与开机恢复同步联动 |
-| ⑪ | 🌐 中英文切换 | 菜单「显示语言 › 中文 / English」· 菜单、OSD、托盘提示全部双语 · 选择持久化到 `HKCU\Software\LiteOSD\Lang` |
+| ⑪ | 🌐 中英文切换 | 菜单「显示语言 › 中文 / English」· 默认跟随系统显示语言（中文系统→中文，其余语言一律 English）· 手动选择后持久化到 `HKCU\Software\LiteOSD\Lang` 覆盖默认 · 菜单 / OSD / 托盘提示全部双语 |
 | ⑫ | 🔤 输入法中英文 OSD | 输入法切中/英时底部弹提示：蓝色「中 / 中文」/ 灰色「英 / 英文」· 支持 Shift 单按、Ctrl+Space、Win+Space 与 IME WinEvent · 只读前台状态不注入 IME |
 
 ### 托盘菜单布局
@@ -163,7 +163,7 @@
 | GitHub Releases | https://github.com/Robot1937/LiteOSD/releases |
 | Gitee Releases | https://gitee.com/robot1937/LiteOSD/releases |
 
-下载 `LiteOSD-Setup-1.8.0.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
+下载 `LiteOSD-Setup-1.8.1.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
 
 ## 🎮 使用说明
 
@@ -176,7 +176,7 @@
 | 托盘右键 → 关于 LiteOSD vX.Y.Z | 点击后 OSD 提示当前版本号（编译期取自 `Cargo.toml`）|
 | 托盘右键 → 开机自启 / 退出 | 切换 HKCU Run 自启项 / 退出程序 |
 | 模式联动 Windows 电源模式 | 神舟狂暴 / 极客、联想性能 / 极客 → 「最佳性能」；神舟办公 / 联想安静 → 「平衡」；游戏 / 均衡不改动 |
-| 托盘右键 → 显示语言 | 子菜单选「中文」或「English」，即时刻切换菜单、OSD、托盘提示语言并记住选择 |
+| 托盘右键 → 显示语言 | 子菜单选「中文」或「English」，即时刻切换菜单、OSD、托盘提示语言并记住选择；未选择过时默认跟随系统显示语言（中文→中文，其他→English）|
 | 输入法中英文切换（Shift 单按 / Ctrl+Space / Win+Space） | 底部自动弹 OSD：中文=蓝色键帽「中」+「中文」；英文=灰色键帽「英」+「英文」（English 界面为 `EN / Input Method / English`）|
 
 **权限说明**
@@ -218,7 +218,7 @@
 | 托盘菜单 | 两个独立顶级子菜单；选中项勾选与硬件一致；点击外部正常关闭；菜单关闭后工作集 420 KB、无输入法注入 |
 | 联想 WMI 链路 | 本机正确判定为非联想；同代码路径调用 `StdRegProv.GetStringValue` 返回 0，证明连接/查询/带参 ExecMethod/出参读取全通 |
 | Windows 电源模式联动 | `Ctrl+Alt+Q` 3→1→2→3：切到办公后 `ActiveOverlayAcPowerScheme` 变为平衡 GUID，切游戏保持不变，切回狂暴变回最佳性能 GUID（`rc=0`）|
-| 中英文切换 | `Lang=1` 启动后 OSD 截图检查：英文 Office / Gaming / Turbo 文案完整无溢出；`Lang` 持久化读写正常；切回中文默认正常 |
+| 中英文切换 | `Lang=1` 启动后 OSD 截图检查：英文 Office / Gaming / Turbo 文案完整无溢出；`Lang` 持久化读写正常；未设置 `Lang` 时按系统语言（本机 zh-CN → 中文）|
 | 输入法中英文 OSD | 本机 Sogou 实测 Shift 单按：中文 `0x401` ⇄ 英文 `0x0`，OSD 分别显示蓝色「中 / 中文」与灰色「英 / 英文」；English 界面显示 `EN / Input Method / English`，截图检查无溢出 |
 
 ## 🔨 源码编译
@@ -262,6 +262,7 @@ iscc installer\LiteOSD.iss
 | v1.6.0 | 2026-12-19 | 联动 Windows 电源模式：狂暴 / 极客 / 联想性能 / 极客 → 最佳性能，办公 / 安静 → 平衡 |
 | v1.7.0 | 2026-12-19 | 中英文切换：菜单「显示语言」子菜单，菜单 / OSD / 托盘提示双语并持久化 |
 | v1.8.0 | 2026-12-19 | 输入法中英文状态 OSD：切中/英时蓝色「中」/ 灰色「英」提示（Shift 单按、Ctrl+Space、Win+Space、IME WinEvent）|
+| v1.8.1 | 2026-12-19 | 显示语言默认跟随系统语言（中文系统→中文，其他语言→English），保留用户手动选择覆盖 |
 
 ## 🌐 仓库
 
