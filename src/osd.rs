@@ -402,8 +402,23 @@ impl Osd {
         unsafe { GdiFlush() };
         self.t0 = Instant::now();
         self.active = true;
-        unsafe { SetTimer(self.hwnd, TIMER_ANIM, FRAME_MS, None) };
+        unsafe {
+            SetTimer(self.hwnd, TIMER_ANIM, FRAME_MS, None);
+        }
         self.tick();
+        if self.active {
+            unsafe {
+                SetWindowPos(
+                    self.hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
     }
 
     pub fn tick(&mut self) {
