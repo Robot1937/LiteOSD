@@ -13,13 +13,13 @@
   - 联想电脑（WMI `LENOVO_GAMEZONE_DATA`）：安静 / 均衡 / 性能 / 极客
 - 不依赖任何第三方 crate（`Cargo.lock` 无外部包），不用装运行库，开机自启常驻托盘
 
-> **当前进度**：v1.8.2 ✅ | 神舟侧 6 项功能全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB | 附 [开发手册](docs/DEVELOPMENT.md)
+> **当前进度**：v1.8.3 ✅ | 神舟侧 6 项功能全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB | 附 [开发手册](docs/DEVELOPMENT.md)
 
 ## ✨ 核心功能
 
 | # | 域 | 关键能力 |
 |---|---|---|
-| ① | ⌨️ 锁定键 OSD | Caps Lock / Num Lock 即时提示 · 开=绿色键帽 / 关=灰色键帽 · 淡入上滑 + 停留 + 淡出 · 不改焦点、鼠标可穿透 · 高 DPI 自适应 |
+| ① | ⌨️ 锁定键 OSD | Caps Lock / Num Lock 即时提示 · 开=绿色键帽 / 关=灰色键帽 · 淡入上滑 + 停留 + 淡出 · 不改焦点、鼠标可穿透 · 始终置顶（最大化窗口不遮挡）· 高 DPI 自适应 |
 | ② | 🎮 神舟性能模式 | 办公 / 游戏 / 狂暴（EC 命令 17 读、写端口切）· 外部变化 2s 轮询同步 · 记住上次选择开机恢复 |
 | ③ | 🖥️ 神舟独显直连 | 读写 UEFI 变量 `SaSetup`（`[0xB1]` 1=独显 0=混合）· 切换后 OSD 提示需重启 · 未提权时用显示适配器推断状态 |
 | ④ | ⚡ 神舟超频模式 | NVAPI `SetPstates20`：核心 +100 MHz / 显存 +400 MHz · 重启自动恢复 |
@@ -163,7 +163,7 @@
 | GitHub Releases | https://github.com/Robot1937/LiteOSD/releases |
 | Gitee Releases | https://gitee.com/robot1937/LiteOSD/releases |
 
-下载 `LiteOSD-Setup-1.8.2.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
+下载 `LiteOSD-Setup-1.8.3.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
 
 ## 🎮 使用说明
 
@@ -220,6 +220,7 @@
 | Windows 电源模式联动 | `Ctrl+Alt+Q` 3→1→2→3：切到办公后 `ActiveOverlayAcPowerScheme` 变为平衡 GUID，切游戏保持不变，切回狂暴变回最佳性能 GUID（`rc=0`）|
 | 中英文切换 | `Lang=1` 启动后 OSD 截图检查：英文 Office / Gaming / Turbo 文案完整无溢出；`Lang` 持久化读写正常；未设置 `Lang` 时按系统语言（本机 zh-CN → 中文）|
 | 输入法中英文 OSD | 本机 Sogou 实测 Shift 单按：中文 `0x401` ⇄ 英文 `0x0`，OSD 分别显示蓝色「中 / 中文」与灰色「英 / 英文」；English 界面显示 `EN / Input Method / English`，截图检查无溢出；连续 6 次切换每次均立即弹 OSD（采样窗口 + 缓存校准修复偶发需按两次）|
+| OSD 置顶层级 | 前台最大化窗口（Qoder，`(-8,-8,2568,1400)`）下触发 Caps Lock：实测 OSD 位于 z-order 置顶带（索引 12，前台窗口 35），不再被最大化窗口遮挡 |
 
 ## 🔨 源码编译
 
@@ -264,6 +265,7 @@ iscc installer\LiteOSD.iss
 | v1.8.0 | 2026-12-19 | 输入法中英文状态 OSD：切中/英时蓝色「中」/ 灰色「英」提示（Shift 单按、Ctrl+Space、Win+Space、IME WinEvent）|
 | v1.8.1 | 2026-12-19 | 显示语言默认跟随系统语言（中文系统→中文，其他语言→English），保留用户手动选择覆盖 |
 | v1.8.2 | 2026-12-19 | 修复输入法中英文 OSD 偶发需按两次 Shift 才显示（基准采样 + 560ms 采样窗口 + 缓存静默校准）|
+| v1.8.3 | 2026-12-19 | 修复 OSD 被最大化窗口遮挡：每次显示显式 `SetWindowPos(HWND_TOPMOST)` 重新进入置顶带 |
 
 ## 🌐 仓库
 

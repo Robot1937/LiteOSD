@@ -233,7 +233,7 @@ main()
 
 ### 修改版本号
 
-只改两处：`Cargo.toml` 的 `version`（菜单「关于 LiteOSD vX.Y.Z」与 OSD 版本提示通过 `env!("CARGO_PKG_VERSION")` 自动跟随）和 `installer/LiteOSD.iss` 的 `#define MyAppVersion`（安装包名与卸载列表显示）。
+本项目每次改动（无论修复 bug 还是新增功能）都必须递增版本号：修复升 patch，新功能升 minor。需同步更新：`Cargo.toml` 的 `version`（菜单「关于 LiteOSD vX.Y.Z」与 OSD 版本提示通过 `env!("CARGO_PKG_VERSION")` 自动跟随）、`Cargo.lock`（编译自动更新）、`installer/LiteOSD.iss` 的 `#define MyAppVersion`（安装包名与卸载列表显示）以及 `README.md` 的当前进度、安装包文件名和版本里程碑。
 
 ## ✅ 手动验收清单（发版前）
 

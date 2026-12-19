@@ -1,6 +1,6 @@
 [package]
 name = "lite-osd"
-version = "1.8.2"
+version = "1.8.3"
 edition = "2021"
 description = "轻量 OSD + 性能模式调度（神舟/联想）"
 build = "build.rs"
