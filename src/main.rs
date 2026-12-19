@@ -4,6 +4,7 @@ mod autostart;
 mod dgpu;
 mod ec;
 mod gp;
+mod lang;
 mod nvapi;
 mod osd;
 mod power;
@@ -31,6 +32,8 @@ const TIMER_TRIM: usize = 2;
 const ID_AUTOSTART: u32 = 1;
 const ID_EXIT: u32 = 2;
 const ID_ABOUT: u32 = 3;
+const ID_LANG_ZH: u32 = 4;
+const ID_LANG_EN: u32 = 5;
 const ID_MODE_OFFICE: u32 = 11;
 const ID_MODE_GAMING: u32 = 12;
 const ID_MODE_TURBO: u32 = 13;
@@ -202,6 +205,13 @@ impl App {
     fn preview(&self) {
         let on = unsafe { (GetKeyState(VK_CAPITAL as i32) & 1) != 0 };
         self.osd.borrow_mut().show(Toast::Caps(on));
+    }
+
+    fn set_language(&self, en: bool) {
+        lang::set_en(en);
+        settings::save_lang(en);
+        tray::refresh_tip(self);
+        self.osd.borrow_mut().show(Toast::Lang(en));
     }
 
     fn apply_mode(&self, target: u8) {
@@ -382,22 +392,28 @@ impl App {
         unsafe {
             let mark = |on: bool| MF_STRING | if on { MF_CHECKED } else { 0 };
             let cur = ec::get_mode().unwrap_or_else(|| KNOWN_MODE.load(Ordering::Relaxed));
-            let office = wide("办公模式");
-            let gaming = wide("游戏模式");
-            let turbo = wide("狂暴模式");
+            let office = wide(lang::t("办公模式", "Office Mode"));
+            let gaming = wide(lang::t("游戏模式", "Gaming Mode"));
+            let turbo = wide(lang::t("狂暴模式", "Turbo Mode"));
             AppendMenuW(sub, mark(cur == 1), ID_MODE_OFFICE as usize, office.as_ptr());
             AppendMenuW(sub, mark(cur == 2), ID_MODE_GAMING as usize, gaming.as_ptr());
             AppendMenuW(sub, mark(cur == 3), ID_MODE_TURBO as usize, turbo.as_ptr());
             AppendMenuW(sub, MF_SEPARATOR, 0, core::ptr::null());
-            let dgpu_label = wide("独显直连\t切换后需重启");
-            let oc_label = wide("超频模式");
+            let dgpu_label = wide(lang::t(
+                "独显直连\t切换后需重启",
+                "dGPU Only\tReboot required",
+            ));
+            let oc_label = wide(lang::t("超频模式", "Overclock"));
             AppendMenuW(sub, mark(self.dgpu_on.get()), ID_DGPU as usize, dgpu_label.as_ptr());
             AppendMenuW(sub, mark(self.oc_on.get()), ID_OC as usize, oc_label.as_ptr());
             AppendMenuW(sub, MF_SEPARATOR, 0, core::ptr::null());
             let fan = ec::get_fan_full().unwrap_or(self.fan_full.get());
             self.fan_full.set(fan);
             let geek = cur == 3 && fan && self.oc_on.get();
-            let geek_label = wide("极客模式\t狂暴 + 风扇全速 + 超频");
+            let geek_label = wide(lang::t(
+                "极客模式\t狂暴 + 风扇全速 + 超频",
+                "Geek Mode\tTurbo + Max Fan + OC",
+            ));
             AppendMenuW(sub, mark(geek), ID_GEEK as usize, geek_label.as_ptr());
         }
     }
@@ -407,14 +423,22 @@ impl App {
             let mark = |on: bool| MF_STRING | if on { MF_CHECKED } else { 0 };
             let cur = wmi::lenovo_get_mode().unwrap_or_else(|| KNOWN_LENOVO.load(Ordering::Relaxed));
             let ac = ac_connected();
-            let quiet = wide("安静模式");
-            let balance = wide("均衡模式");
-            let perf_label = if ac { "性能模式" } else { "性能模式（需接通电源）" };
+            let quiet = wide(lang::t("安静模式", "Quiet Mode"));
+            let balance = wide(lang::t("均衡模式", "Balanced Mode"));
+            let perf_label = if ac {
+                lang::t("性能模式", "Performance Mode")
+            } else {
+                lang::t("性能模式（需接通电源）", "Performance Mode (AC required)")
+            };
             let perf = wide(perf_label);
             AppendMenuW(sub, mark(cur == 1), ID_LENOVO_QUIET as usize, quiet.as_ptr());
             AppendMenuW(sub, mark(cur == 2), ID_LENOVO_BALANCE as usize, balance.as_ptr());
             AppendMenuW(sub, mark(cur == 3) | if ac { 0 } else { MF_GRAYED }, ID_LENOVO_PERF as usize, perf.as_ptr());
-            let geek_label = if ac { "极客模式" } else { "极客模式（需接通电源）" };
+            let geek_label = if ac {
+                lang::t("极客模式", "Geek Mode")
+            } else {
+                lang::t("极客模式（需接通电源）", "Geek Mode (AC required)")
+            };
             let geek = wide(geek_label);
             AppendMenuW(sub, mark(cur == 4) | if ac { 0 } else { MF_GRAYED }, ID_LENOVO_GEEK as usize, geek.as_ptr());
         }
@@ -432,12 +456,17 @@ impl App {
                 if self.hasee {
                     self.build_hasee_menu(sub);
                 } else {
-                    let na = wide("未检测到神舟硬件");
+                    let na = wide(lang::t("未检测到神舟硬件", "No Hasee hardware detected"));
                     AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, na.as_ptr());
                 }
                 let hint = self.hasee && self.hotkey_ok.get();
-                let label = if hint { "神舟电脑性能模式	Ctrl+Alt+Q 循环切换" } else { "神舟电脑性能模式" };
-                let l = wide(label);
+                let base = lang::t("神舟电脑性能模式", "Hasee Performance Mode");
+                let label = if hint {
+                    format!("{}{}", base, lang::t("\tCtrl+Alt+Q 循环切换", "\tCtrl+Alt+Q to cycle"))
+                } else {
+                    base.to_string()
+                };
+                let l = wide(&label);
                 AppendMenuW(menu, MF_POPUP | if self.hasee { 0 } else { MF_GRAYED }, sub as usize, l.as_ptr());
             }
             // 联想电脑性能模式（独立顶级子菜单）
@@ -446,21 +475,43 @@ impl App {
                 if self.lenovo {
                     self.build_lenovo_menu(sub);
                 } else {
-                    let na = wide("未检测到联想硬件");
+                    let na = wide(lang::t("未检测到联想硬件", "No Lenovo hardware detected"));
                     AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, na.as_ptr());
                 }
                 let hint = self.lenovo && self.hotkey_ok.get();
-                let label = if hint { "联想电脑性能模式	Ctrl+Alt+Q 循环切换" } else { "联想电脑性能模式" };
-                let l = wide(label);
+                let base = lang::t("联想电脑性能模式", "Lenovo Performance Mode");
+                let label = if hint {
+                    format!("{}{}", base, lang::t("\tCtrl+Alt+Q 循环切换", "\tCtrl+Alt+Q to cycle"))
+                } else {
+                    base.to_string()
+                };
+                let l = wide(&label);
                 AppendMenuW(menu, MF_POPUP | if self.lenovo { 0 } else { MF_GRAYED }, sub as usize, l.as_ptr());
             }
             AppendMenuW(menu, MF_SEPARATOR, 0, core::ptr::null());
 
             let flags = MF_STRING | if autostart::is_enabled() { MF_CHECKED } else { 0 };
-            let autostart_label = wide("开机自启");
-            let about_label = wide(&format!("关于 LiteOSD v{}", env!("CARGO_PKG_VERSION")));
-            let exit_label = wide("退出");
+            let autostart_label = wide(lang::t("开机自启", "Start with Windows"));
+            let about_label = wide(&format!(
+                "{} v{}",
+                lang::t("关于 LiteOSD", "About LiteOSD"),
+                env!("CARGO_PKG_VERSION")
+            ));
+            let exit_label = wide(lang::t("退出", "Exit"));
             AppendMenuW(menu, flags, ID_AUTOSTART as usize, autostart_label.as_ptr());
+
+            // 显示语言（独立子菜单：中文 / English）
+            {
+                let sub = CreatePopupMenu();
+                let zh = wide("中文");
+                let en_label = wide("English");
+                let mark = |on: bool| MF_STRING | if on { MF_CHECKED } else { 0 };
+                AppendMenuW(sub, mark(!lang::is_en()), ID_LANG_ZH as usize, zh.as_ptr());
+                AppendMenuW(sub, mark(lang::is_en()), ID_LANG_EN as usize, en_label.as_ptr());
+                let ll = wide(lang::t("显示语言", "Language"));
+                AppendMenuW(menu, MF_POPUP, sub as usize, ll.as_ptr());
+            }
+
             AppendMenuW(menu, MF_STRING, ID_ABOUT as usize, about_label.as_ptr());
             AppendMenuW(menu, MF_SEPARATOR, 0, core::ptr::null());
             AppendMenuW(menu, MF_STRING, ID_EXIT as usize, exit_label.as_ptr());
@@ -499,6 +550,8 @@ impl App {
                 ID_ABOUT => {
                     self.osd.borrow_mut().show(Toast::About);
                 }
+                ID_LANG_ZH => self.set_language(false),
+                ID_LANG_EN => self.set_language(true),
                 ID_EXIT => {
                     PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
                 }
@@ -711,6 +764,8 @@ fn main() {
         if GetLastError() == ERROR_ALREADY_EXISTS {
             return;
         }
+
+        lang::set_en(settings::load_lang().unwrap_or(false));
 
         if !gp::startup() {
             return;

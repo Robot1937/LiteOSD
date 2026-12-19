@@ -6,6 +6,7 @@ use core::ptr::{null, null_mut};
 use std::time::Instant;
 
 use crate::gp::{self, GpObj, RectF};
+use crate::lang;
 use crate::win::*;
 use crate::{wide, App};
 
@@ -75,6 +76,8 @@ pub enum Toast {
     NeedAdmin,
     /// 写入失败
     OpFailed,
+    /// 界面语言切换：false=中文 true=English
+    Lang(bool),
 }
 
 struct Look {
@@ -88,14 +91,21 @@ struct Look {
 }
 
 fn look(toast: Toast) -> Look {
+    let on_off = |on: bool| -> &'static str {
+        lang::t(if on { "已开启" } else { "已关闭" }, if on { "On" } else { "Off" })
+    };
     let lock = |is_num: bool, on: bool| {
         let glyph = if is_num { "123" } else { "A" };
         let glyph_px = if is_num { 19.0 } else { 30.0 };
         Look {
             glyph,
             glyph_px,
-            title: if is_num { "数字锁定" } else { "大写锁定" },
-            subtitle: if on { "已开启" } else { "已关闭" },
+            title: if is_num {
+                lang::t("数字锁定", "Num Lock")
+            } else {
+                lang::t("大写锁定", "Caps Lock")
+            },
+            subtitle: on_off(on),
             badge: if on { COL_ON_BADGE } else { COL_OFF_BADGE },
             badge_text: if on { COL_ON_BADGE_TEXT } else { COL_OFF_BADGE_TEXT },
             sub: if on { COL_ON_SUB } else { COL_OFF_SUB },
@@ -105,82 +115,85 @@ fn look(toast: Toast) -> Look {
         Toast::Caps(on) => lock(false, on),
         Toast::Num(on) => lock(true, on),
         Toast::Mode(1) => Look {
-            glyph: "办",
+            glyph: lang::t("办", "O"),
             glyph_px: 27.0,
-            title: "办公模式",
-            subtitle: "安静省电",
+            title: lang::t("办公模式", "Office"),
+            subtitle: lang::t("安静省电", "Power Saver"),
             badge: COL_MODE_OFFICE,
             badge_text: COL_ON_BADGE_TEXT,
             sub: COL_MODE_OFFICE_SUB,
         },
         Toast::Mode(2) => Look {
-            glyph: "游",
+            glyph: lang::t("游", "G"),
             glyph_px: 27.0,
-            title: "游戏模式",
-            subtitle: "均衡性能",
+            title: lang::t("游戏模式", "Gaming"),
+            subtitle: lang::t("均衡性能", "Balanced"),
             badge: COL_MODE_GAMING,
             badge_text: COL_ON_BADGE_TEXT,
             sub: COL_MODE_GAMING_SUB,
         },
         Toast::Mode(3) => Look {
-            glyph: "狂",
+            glyph: lang::t("狂", "T"),
             glyph_px: 27.0,
-            title: "狂暴模式",
-            subtitle: "满血性能",
+            title: lang::t("狂暴模式", "Turbo"),
+            subtitle: lang::t("满血性能", "Max Performance"),
             badge: COL_MODE_TURBO,
             badge_text: COL_ON_BADGE_TEXT,
             sub: COL_MODE_TURBO_SUB,
         },
         Toast::Dgpu(on) => Look {
-            glyph: "显",
+            glyph: lang::t("显", "D"),
             glyph_px: 27.0,
-            title: "独显直连",
-            subtitle: if on { "已开启 需重启" } else { "已关闭 需重启" },
+            title: lang::t("独显直连", "dGPU"),
+            subtitle: lang::t(
+                if on { "已开启 需重启" } else { "已关闭 需重启" },
+                if on { "On · Reboot" } else { "Off · Reboot" },
+            ),
             badge: if on { COL_ON_BADGE } else { COL_OFF_BADGE },
             badge_text: if on { COL_ON_BADGE_TEXT } else { COL_OFF_BADGE_TEXT },
             sub: if on { COL_ON_SUB } else { COL_OFF_SUB },
         },
         Toast::Oc(on) => Look {
-            glyph: "超",
+            glyph: lang::t("超", "OC"),
             glyph_px: 27.0,
-            title: "超频模式",
-            subtitle: if on { "已开启" } else { "已关闭" },
+            title: lang::t("超频模式", "Overclock"),
+            subtitle: on_off(on),
             badge: if on { COL_ON_BADGE } else { COL_OFF_BADGE },
             badge_text: if on { COL_ON_BADGE_TEXT } else { COL_OFF_BADGE_TEXT },
             sub: if on { COL_ON_SUB } else { COL_OFF_SUB },
         },
         Toast::LenovoMode(1) => Look {
-            glyph: "静",
+            glyph: lang::t("静", "Q"),
             glyph_px: 27.0,
-            title: "安静模式",
-            subtitle: "低噪省电",
+            title: lang::t("安静模式", "Quiet"),
+            subtitle: lang::t("低噪省电", "Low Noise"),
             badge: COL_MODE_OFFICE,
             badge_text: COL_ON_BADGE_TEXT,
             sub: COL_MODE_OFFICE_SUB,
         },
         Toast::LenovoMode(2) => Look {
-            glyph: "衡",
+            glyph: lang::t("衡", "B"),
             glyph_px: 27.0,
-            title: "均衡模式",
-            subtitle: "智能均衡",
+            title: lang::t("均衡模式", "Balanced"),
+            subtitle: lang::t("智能均衡", "Smart Balance"),
             badge: COL_MODE_GAMING,
             badge_text: COL_ON_BADGE_TEXT,
             sub: COL_MODE_GAMING_SUB,
         },
         Toast::LenovoMode(3) => Look {
-            glyph: "性",
+            glyph: lang::t("性", "P"),
             glyph_px: 27.0,
-            title: "性能模式",
-            subtitle: "满血释放",
+            title: lang::t("性能模式", "Performance"),
+            subtitle: lang::t("满血释放", "Max Power"),
             badge: COL_MODE_TURBO,
             badge_text: COL_ON_BADGE_TEXT,
             sub: COL_MODE_TURBO_SUB,
         },
         Toast::LenovoMode(4) => Look {
-            glyph: "极",
+            glyph: lang::t("极", "G"),
             glyph_px: 27.0,
-            title: "极客模式",
-            subtitle: "自定义释放",
+            title: lang::t("极客模式", "Geek"),
+            subtitle: lang::t("自定义释放", "Custom Boost"),
             badge: COL_MODE_GEEK,
             badge_text: COL_ON_BADGE_TEXT,
             sub: COL_MODE_GEEK_SUB,
@@ -188,35 +201,35 @@ fn look(toast: Toast) -> Look {
         Toast::LenovoMode(_) => Look {
             glyph: "!",
             glyph_px: 30.0,
-            title: "切换失败",
-            subtitle: "未知模式",
+            title: lang::t("切换失败", "Failed"),
+            subtitle: lang::t("未知模式", "Unknown Mode"),
             badge: COL_OFF_BADGE,
             badge_text: COL_OFF_BADGE_TEXT,
             sub: COL_MODE_TURBO_SUB,
         },
         Toast::Geek(on) => Look {
-            glyph: "极",
+            glyph: lang::t("极", "G"),
             glyph_px: 27.0,
-            title: "极客模式",
-            subtitle: if on { "全速释放" } else { "已关闭" },
+            title: lang::t("极客模式", "Geek"),
+            subtitle: lang::t(if on { "全速释放" } else { "已关闭" }, if on { "Full Throttle" } else { "Off" }),
             badge: if on { COL_MODE_GEEK } else { COL_OFF_BADGE },
             badge_text: if on { COL_ON_BADGE_TEXT } else { COL_OFF_BADGE_TEXT },
             sub: if on { COL_MODE_GEEK_SUB } else { COL_OFF_SUB },
         },
         Toast::GeekBlocked => Look {
-            glyph: "极",
+            glyph: lang::t("极", "G"),
             glyph_px: 27.0,
-            title: "极客模式",
-            subtitle: "需接通电源",
+            title: lang::t("极客模式", "Geek"),
+            subtitle: lang::t("需接通电源", "AC Required"),
             badge: COL_OFF_BADGE,
             badge_text: COL_OFF_BADGE_TEXT,
             sub: COL_WARN_SUB,
         },
         Toast::LenovoBlocked => Look {
-            glyph: "性",
+            glyph: lang::t("性", "P"),
             glyph_px: 27.0,
-            title: "性能模式",
-            subtitle: "需接通电源",
+            title: lang::t("性能模式", "Performance"),
+            subtitle: lang::t("需接通电源", "AC Required"),
             badge: COL_OFF_BADGE,
             badge_text: COL_OFF_BADGE_TEXT,
             sub: COL_WARN_SUB,
@@ -230,11 +243,20 @@ fn look(toast: Toast) -> Look {
             badge_text: COL_ON_BADGE_TEXT,
             sub: COL_MODE_OFFICE_SUB,
         },
+        Toast::Lang(en) => Look {
+            glyph: if en { "En" } else { "中" },
+            glyph_px: if en { 24.0 } else { 27.0 },
+            title: lang::t("显示语言", "Language"),
+            subtitle: if en { "English" } else { "简体中文" },
+            badge: COL_MODE_OFFICE,
+            badge_text: COL_ON_BADGE_TEXT,
+            sub: COL_MODE_OFFICE_SUB,
+        },
         Toast::NeedAdmin => Look {
             glyph: "!",
             glyph_px: 30.0,
-            title: "需要权限",
-            subtitle: "请允许权限请求",
+            title: lang::t("需要权限", "Need Admin"),
+            subtitle: lang::t("请允许权限请求", "Approve UAC"),
             badge: COL_OFF_BADGE,
             badge_text: COL_OFF_BADGE_TEXT,
             sub: COL_WARN_SUB,
@@ -242,8 +264,8 @@ fn look(toast: Toast) -> Look {
         Toast::OpFailed => Look {
             glyph: "!",
             glyph_px: 30.0,
-            title: "操作失败",
-            subtitle: "写入失败",
+            title: lang::t("操作失败", "Failed"),
+            subtitle: lang::t("写入失败", "Write Failed"),
             badge: COL_OFF_BADGE,
             badge_text: COL_OFF_BADGE_TEXT,
             sub: COL_MODE_TURBO_SUB,
@@ -251,8 +273,8 @@ fn look(toast: Toast) -> Look {
         _ => Look {
             glyph: "!",
             glyph_px: 30.0,
-            title: "切换失败",
-            subtitle: "EC 无响应",
+            title: lang::t("切换失败", "Failed"),
+            subtitle: lang::t("EC 无响应", "EC No Response"),
             badge: COL_OFF_BADGE,
             badge_text: COL_OFF_BADGE_TEXT,
             sub: COL_MODE_TURBO_SUB,
@@ -550,7 +572,12 @@ fn render(surf: &Surface, toast: Toast) {
         fill_round_rect(g, kx, ky, ks, ks, 13.0 * s, look.badge);
         stroke_round_rect(g, kx + 1.0 * s, ky + 1.0 * s, ks - 2.0 * s, ks - 2.0 * s, 12.0 * s, COL_BADGE_EDGE, 1.4 * s);
 
-        let family = gp::font_family(&["Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"]);
+        let en = lang::is_en();
+        let family = if en {
+            gp::font_family(&["Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei"])
+        } else {
+            gp::font_family(&["Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"])
+        };
 
         // 键帽字形居中
         {
@@ -563,8 +590,9 @@ fn render(surf: &Surface, toast: Toast) {
             gp::GdipDeleteFont(font);
         }
 
-        // 标题 + 状态两行
-        let title_font = gp::make_font(family, 21.0 * s, gp::FONT_STYLE_BOLD);
+        // 标题 + 状态两行（英文标题偏长，字号略收）
+        let title_px = if en { 19.0 } else { 21.0 };
+        let title_font = gp::make_font(family, title_px * s, gp::FONT_STYLE_BOLD);
         let sub_font = gp::make_font(family, 15.0 * s, gp::FONT_STYLE_REGULAR);
         let title_w = to_utf16(look.title);
         let sub_w = to_utf16(look.subtitle);

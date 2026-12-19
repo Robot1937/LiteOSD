@@ -266,6 +266,7 @@ pub const NIF_MESSAGE: u32 = 1;
 pub const NIF_ICON: u32 = 2;
 pub const NIF_TIP: u32 = 4;
 pub const NIM_ADD: u32 = 0;
+pub const NIM_MODIFY: u32 = 1;
 pub const NIM_DELETE: u32 = 2;
 
 pub const IDI_APPLICATION: PCWSTR = 32512usize as PCWSTR;

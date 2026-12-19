@@ -13,7 +13,7 @@
   - 联想电脑（WMI `LENOVO_GAMEZONE_DATA`）：安静 / 均衡 / 性能 / 极客
 - 不依赖任何第三方 crate（`Cargo.lock` 无外部包），不用装运行库，开机自启常驻托盘
 
-> **当前进度**：v1.6.0 ✅ | 神舟侧 6 项功能全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB | 附 [开发手册](docs/DEVELOPMENT.md)
+> **当前进度**：v1.7.0 ✅ | 神舟侧 6 项功能全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB | 附 [开发手册](docs/DEVELOPMENT.md)
 
 ## ✨ 核心功能
 
@@ -27,8 +27,9 @@
 | ⑥ | 💻 联想性能模式 | 安静 / 均衡 / 性能 / 极客（`GetSmartFanMode` / `SetSmartFanMode`）· 含 LLT 的安静→性能过渡规避 |
 | ⑦ | 🧰 托盘与菜单 | 「神舟电脑性能模式」「联想电脑性能模式」两个独立顶级子菜单 · 不支持的一方置灰 · 开机自启勾选 · 「关于 LiteOSD vX.Y.Z」点击弹版本 OSD · 单实例 |
 | ⑧ | ⌨️ 全局热键 | `Ctrl+Alt+Q` 循环切换当前平台模式（神舟：办公→游戏→狂暴→办公；联想：安静→均衡→性能→安静）|
-| ⑨ | 💾 状态持久化 | `HKCU\Software\LiteOSD`：`LastHaseeMode` / `LastLenovoMode` / `LastOc` / `LastFanFull`，开机自动恢复 |
+| ⑨ | 💾 状态持久化 | `HKCU\Software\LiteOSD`：`LastHaseeMode` / `LastLenovoMode` / `LastOc` / `LastFanFull` / `Lang`，开机自动恢复 |
 | ⑩ | 🔋 Windows 电源模式联动 | 切狂暴 / 极客 / 联想性能 / 极客 → Windows「最佳性能」· 切办公 / 安静 → 「平衡」· 游戏 / 均衡不改动 · 外部切换与开机恢复同步联动 |
+| ⑪ | 🌐 中英文切换 | 菜单「显示语言 › 中文 / English」· 菜单、OSD、托盘提示全部双语 · 选择持久化到 `HKCU\Software\LiteOSD\Lang` |
 
 ### 托盘菜单布局
 
@@ -45,13 +46,15 @@
 └── 极客模式
 ──────────
 ✓ 开机自启
-关于 LiteOSD v1.5.0          ← 点击弹 OSD 显示当前版本
+显示语言 >                    ← 中文 / English 二选一
+关于 LiteOSD v1.7.0          ← 点击弹 OSD 显示当前版本
 ──────────
 退出
 ```
 
 - 左键单击托盘图标：预览当前 Caps Lock 状态
 - 两种平台都可用时两个子菜单同时可用；真实机器只会命中其一（能访问神舟 EC 驱动 → 神舟；否则探测联想 WMI）
+- 「显示语言」切到 English 后，菜单、OSD 与托盘提示整体切换为英文（英文重开菜单即生效，OSD 弹出语言切换提示）
 
 ### 平台功能明细
 
@@ -142,6 +145,7 @@
     ├── nvapi.rs                     ← 神舟超频模式：NVAPI Get/SetPstates20
     ├── wmi.rs                       ← 联想性能模式：极简 WMI COM 客户端（纯 FFI）
     ├── power.rs                     ← Windows 电源模式联动：powrprof overlay API
+    ├── lang.rs                      ← 界面语言（中文 / English）全局开关与文案选择
     ├── gp.rs                        ← GDI+ 扁平 API 运行时绑定
     ├── win.rs                       ← 手写最小 Win32 FFI（无 windows-sys 依赖）
     ├── tray.rs                      ← 托盘图标
@@ -156,7 +160,7 @@
 | GitHub Releases | https://github.com/Robot1937/LiteOSD/releases |
 | Gitee Releases | https://gitee.com/robot1937/LiteOSD/releases |
 
-下载 `LiteOSD-Setup-1.6.0.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
+下载 `LiteOSD-Setup-1.7.0.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
 
 ## 🎮 使用说明
 
@@ -169,6 +173,7 @@
 | 托盘右键 → 关于 LiteOSD vX.Y.Z | 点击后 OSD 提示当前版本号（编译期取自 `Cargo.toml`）|
 | 托盘右键 → 开机自启 / 退出 | 切换 HKCU Run 自启项 / 退出程序 |
 | 模式联动 Windows 电源模式 | 神舟狂暴 / 极客、联想性能 / 极客 → 「最佳性能」；神舟办公 / 联想安静 → 「平衡」；游戏 / 均衡不改动 |
+| 托盘右键 → 显示语言 | 子菜单选「中文」或「English」，即时刻切换菜单、OSD、托盘提示语言并记住选择 |
 
 **权限说明**
 
@@ -207,6 +212,7 @@
 | 托盘菜单 | 两个独立顶级子菜单；选中项勾选与硬件一致；点击外部正常关闭；菜单关闭后工作集 420 KB、无输入法注入 |
 | 联想 WMI 链路 | 本机正确判定为非联想；同代码路径调用 `StdRegProv.GetStringValue` 返回 0，证明连接/查询/带参 ExecMethod/出参读取全通 |
 | Windows 电源模式联动 | `Ctrl+Alt+Q` 3→1→2→3：切到办公后 `ActiveOverlayAcPowerScheme` 变为平衡 GUID，切游戏保持不变，切回狂暴变回最佳性能 GUID（`rc=0`）|
+| 中英文切换 | `Lang=1` 启动后 OSD 截图检查：英文 Office / Gaming / Turbo 文案完整无溢出；`Lang` 持久化读写正常；切回中文默认正常 |
 
 ## 🔨 源码编译
 
@@ -247,6 +253,7 @@ iscc installer\LiteOSD.iss
 | v1.4.1 | 2026-12-19 | 神舟狂暴 / 极客模式取消电源适配器门控 |
 | v1.5.0 | 2026-12-19 | 托盘菜单新增「关于 LiteOSD vX.Y.Z」版本查看（点击弹版本 OSD）+ 新增开发手册 `docs/DEVELOPMENT.md` |
 | v1.6.0 | 2026-12-19 | 联动 Windows 电源模式：狂暴 / 极客 / 联想性能 / 极客 → 最佳性能，办公 / 安静 → 平衡 |
+| v1.7.0 | 2026-12-19 | 中英文切换：菜单「显示语言」子菜单，菜单 / OSD / 托盘提示双语并持久化 |
 
 ## 🌐 仓库
 

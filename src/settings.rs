@@ -12,6 +12,7 @@ const V_LAST_MODE_LEGACY: &str = "LastMode";
 const V_LAST_LENOVO: &str = "LastLenovoMode";
 const V_LAST_OC: &str = "LastOc";
 const V_LAST_FAN_FULL: &str = "LastFanFull";
+const V_LANG: &str = "Lang";
 
 fn get_dword(value_name: &str) -> Option<u32> {
     unsafe {
@@ -108,4 +109,13 @@ pub fn load_fan_full() -> Option<bool> {
 
 pub fn save_fan_full(on: bool) {
     set_dword(V_LAST_FAN_FULL, if on { 1 } else { 0 });
+}
+
+/// 界面语言：false=中文（默认），true=English。
+pub fn load_lang() -> Option<bool> {
+    get_dword(V_LANG).map(|v| v != 0)
+}
+
+pub fn save_lang(en: bool) {
+    set_dword(V_LANG, if en { 1 } else { 0 });
 }

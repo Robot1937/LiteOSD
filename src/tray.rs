@@ -2,6 +2,7 @@
 
 use core::mem::size_of;
 use core::ptr::null_mut;
+use crate::lang;
 use crate::win::*;
 use crate::{wide, App, WM_TRAY};
 
@@ -28,7 +29,10 @@ fn make_nid(app: &App) -> NOTIFYICONDATAW {
     nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     nid.uCallbackMessage = WM_TRAY;
     nid.hIcon = icon_handle();
-    let tip = wide("轻量 OSD · 左键预览 / 右键菜单");
+    let tip = wide(lang::t(
+        "轻量 OSD · 左键预览 / 右键菜单",
+        "LiteOSD · Left: preview / Right: menu",
+    ));
     for (slot, ch) in nid.szTip.iter_mut().zip(tip) {
         *slot = ch;
     }
@@ -41,6 +45,16 @@ pub fn add(app: &App) {
         if Shell_NotifyIconW(NIM_ADD, &nid) != 0 {
             app.tray_added.set(true);
         }
+    }
+}
+
+pub fn refresh_tip(app: &App) {
+    if !app.tray_added.get() {
+        return;
+    }
+    unsafe {
+        let nid = make_nid(app);
+        Shell_NotifyIconW(NIM_MODIFY, &nid);
     }
 }
 
