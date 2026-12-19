@@ -237,6 +237,8 @@ main()
 
 ## ✅ 手动验收清单（发版前）
 
+> 可执行版（前置条件 / 操作步骤 / 预期结果 / 适用机型 / Linux 与真机标注）见 [ACCEPTANCE_CHECKLIST.md](ACCEPTANCE_CHECKLIST.md)。
+
 | # | 场景 | 期望 |
 | --- | --- | --- |
 | 1 | 按 Caps Lock / Num Lock 各两次 | 底部居中 OSD 即时弹出：开=绿 / 关=灰，约 1.5s 淡出，不抢焦点 |
