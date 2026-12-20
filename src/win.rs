@@ -135,6 +135,15 @@ pub struct SYSTEM_POWER_STATUS {
 }
 
 #[repr(C)]
+pub struct SYSTEM_TIMEOFDAY_INFORMATION {
+    pub BootTime: i64,
+    pub CurrentTime: i64,
+    pub TimeZoneBias: i64,
+    pub TimeZoneId: u32,
+    pub Reserved: u32,
+}
+
+#[repr(C)]
 pub struct SERVICE_STATUS {
     pub dwServiceType: u32,
     pub dwCurrentState: u32,
@@ -527,6 +536,16 @@ extern "system" {
 #[link(name = "shell32")]
 extern "system" {
     pub fn ShellExecuteExW(pExecInfo: *mut SHELLEXECUTEINFOW) -> BOOL;
+}
+
+#[link(name = "ntdll")]
+extern "system" {
+    pub fn NtQuerySystemInformation(
+        SystemInformationClass: u32,
+        SystemInformation: *mut c_void,
+        SystemInformationLength: u32,
+        ReturnLength: *mut u32,
+    ) -> i32;
 }
 
 #[link(name = "gdi32")]

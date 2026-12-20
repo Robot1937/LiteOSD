@@ -131,8 +131,8 @@ build.bat                         # 自动 subst X: 映射 ASCII 盘符后 cargo
 ### 后台服务压制（`src/boost.rs`）
 - 手动菜单开关，不跟随性能模式、不自动识别游戏；候选服务固定 5 个：`WSearch` / `WMPNetworkSvc` / `MapsBroker` / `DiagTrack` / `RetailDemo`（不含打印服务链）。
 - 主进程 `elevate_spawn` 提权启动 `--elev-boost-host=<主进程PID>`；通过命名事件 `Local\LiteOSD_BoostStop` / `Local\LiteOSD_BoostReady` 同步，辅助进程持有主进程句柄等待退出。
-- 只对当时 `SERVICE_RUNNING` 的服务发 `ControlService(STOP)`，先原子写账本再停；恢复时按逆序 `StartServiceW` 并轮询确认，失败保留账本供下次重试。
-- 账本记录开机时间（分钟）与待恢复服务名；重启后账本自动失效（服务按原启动类型自启）；关闭、退出、`WM_QUERYENDSESSION` / `WM_ENDSESSION`、主进程被强杀均由辅助进程恢复；退出程序前必须同步等待恢复完成。
+- 只对当时 `SERVICE_RUNNING` 的服务发 `ControlService(STOP)`，先原子写账本再停；恢复时按逆序 `StartServiceW` 并轮询确认，失败保留账本供下次重试；账本丢失/损坏时回退到辅助进程内存中的服务列表，避免外部误删后无法恢复。
+- 账本记录系统启动时间（分钟，优先 `NtQuerySystemInformation(3)` 精确 BootTime，避免时钟校准误判）与待恢复服务名；重启后账本自动失效（服务按原启动类型自启）；关闭、退出、`WM_QUERYENDSESSION` / `WM_ENDSESSION`、主进程被强杀均由辅助进程恢复；退出程序前必须同步等待恢复完成。
 
 ### OSD / 菜单 / 托盘
 - 分层窗口：`WS_EX_LAYERED|TRANSPARENT|TOPMOST|TOOLWINDOW|NOACTIVATE`，不抢焦点、鼠标穿透；`UpdateLayeredWindow` + `SetTimer(15ms)` 动画；结束隐藏 + `KillTimer` + 裁剪工作集。

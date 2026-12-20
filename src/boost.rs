@@ -170,16 +170,14 @@ pub fn run_host(ppid: u32) -> i32 {
         let parent_valid = !parent.is_null() && WaitForSingleObject(parent, 0) != WAIT_OBJECT_0;
 
         // 先结清同一开机内上次异常残留的账本
-        let mut ok = if ledger_path().map(|p| p.exists()).unwrap_or(false) {
-            restore_ledger()
-        } else {
-            true
-        };
+        let mut ok = restore_ledger(&[]);
+        let mut managed: Vec<&'static str> = Vec::new();
 
         if ok && parent_valid {
             let names = running_candidates();
             if !names.is_empty() {
                 if write_ledger(&names) {
+                    managed = names.clone();
                     for name in &names {
                         if stop_requested(parent, stop_ev) {
                             break;
@@ -199,7 +197,7 @@ pub fn run_host(ppid: u32) -> i32 {
             WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE);
         }
 
-        let restored = restore_ledger();
+        let restored = restore_ledger(&managed);
         drop_handles(parent, stop_ev, ready_ev, mutex);
         if ok && restored {
             0
@@ -234,9 +232,20 @@ fn stop_requested(parent: HANDLE, stop_ev: HANDLE) -> bool {
     }
 }
 
-/// 以开机时间（精确到分钟）标识本次开机，用于重启后丢弃过期账本。
+/// 以系统启动时间（精确到分钟）标识本次开机，用于重启后丢弃过期账本。
+/// 优先取 NtQuerySystemInformation 的精确 BootTime，避免系统时钟校准导致偏差。
 fn boot_id() -> u64 {
     unsafe {
+        let mut info: SYSTEM_TIMEOFDAY_INFORMATION = core::mem::zeroed();
+        let status = NtQuerySystemInformation(
+            3,
+            &mut info as *mut SYSTEM_TIMEOFDAY_INFORMATION as *mut core::ffi::c_void,
+            core::mem::size_of::<SYSTEM_TIMEOFDAY_INFORMATION>() as u32,
+            null_mut(),
+        );
+        if status == 0 && info.BootTime > 0 {
+            return (info.BootTime as u64) / 600_000_000;
+        }
         let mut ft: u64 = 0;
         GetSystemTimeAsFileTime(&mut ft);
         let up = GetTickCount64().saturating_mul(10_000);
@@ -347,22 +356,34 @@ fn stop_service(name: &str) {
     }
 }
 
-/// 按账本把被暂停的服务恢复到运行状态；失败时保留账本供下次重试。
-fn restore_ledger() -> bool {
+/// 恢复待处理服务：优先依据账本；账本丢失/损坏/跨开机时回退到本进程运行期记录的服务列表。
+fn restore_ledger(fallback: &[&str]) -> bool {
+    let from_fallback = || -> bool {
+        if fallback.is_empty() {
+            true
+        } else {
+            let list: Vec<String> = fallback.iter().map(|s| s.to_string()).collect();
+            restore_names(&list)
+        }
+    };
     let path_exists = ledger_path().map(|p| p.exists()).unwrap_or(false);
     if !path_exists {
-        return true;
+        return from_fallback();
     }
     let Some((boot, names)) = read_ledger() else {
         // 账本损坏无法解析，删除以免永久阻塞
         clear_ledger();
-        return true;
+        return from_fallback();
     };
     let now = boot_id();
     if boot.abs_diff(now) > 1 || names.is_empty() {
         clear_ledger();
-        return true;
+        return from_fallback();
     }
+    restore_names(&names)
+}
+
+fn restore_names(names: &[String]) -> bool {
     unsafe {
         let scm = OpenSCManagerW(null_mut(), null_mut(), SC_MANAGER_CONNECT);
         if scm.is_null() {
