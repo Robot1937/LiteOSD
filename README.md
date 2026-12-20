@@ -13,7 +13,7 @@
   - 联想电脑（WMI `LENOVO_GAMEZONE_DATA`）：安静 / 均衡 / 性能 / 极客
 - 不依赖任何第三方 crate（`Cargo.lock` 无外部包），不用装运行库，开机自启常驻托盘
 
-> **当前进度**：v1.8.4 ✅ | 神舟侧 6 项功能全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB | 附 [开发手册](docs/DEVELOPMENT.md) 与 [AGENTS.md](AGENTS.md)
+> **当前进度**：v1.8.5 ✅ | 神舟侧 6 项功能全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB | 附 [开发手册](docs/DEVELOPMENT.md) 与 [AGENTS.md](AGENTS.md)
 
 ## ✨ 核心功能
 
@@ -134,7 +134,7 @@
 │   └── DEVELOPMENT.md               ← 开发手册（环境 / IDE / 代码导读 / 扩展指南 / 发版流程）
 ├── Cargo.toml / Cargo.lock          ← 无 external crates
 ├── build.bat                        ← 一键编译（自动 subst X: 映射 ASCII 盘符）
-├── build.rs                         ← 生成图标 assets/app.ico + 手写 COFF .rsrc 资源嵌入 exe
+├── build.rs                         ← 生成图标 assets/app.ico + VS_VERSIONINFO 版本资源 + 手写 COFF .rsrc 嵌入 exe
 ├── assets/
 │   └── app.ico                      ← 生成产物（安装包与 exe 共用）
 ├── installer/
@@ -164,7 +164,7 @@
 | GitHub Releases | https://github.com/Robot1937/LiteOSD/releases |
 | Gitee Releases | https://gitee.com/robot1937/LiteOSD/releases |
 
-下载 `LiteOSD-Setup-1.8.4.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
+下载 `LiteOSD-Setup-1.8.5.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
 
 ## 🎮 使用说明
 
@@ -222,6 +222,7 @@
 | 中英文切换 | `Lang=1` 启动后 OSD 截图检查：英文 Office / Gaming / Turbo 文案完整无溢出；`Lang` 持久化读写正常；未设置 `Lang` 时按系统语言（本机 zh-CN → 中文）|
 | 输入法中英文 OSD | 本机 Sogou 实测 Shift 单按：中文 `0x401` ⇄ 英文 `0x0`，OSD 分别显示蓝色「中 / 中文」与灰色「英 / 英文」；English 界面显示 `EN / Input Method / English`，截图检查无溢出；连续 6 次切换每次均立即弹 OSD（采样窗口 + 缓存校准修复偶发需按两次）|
 | OSD 置顶层级 | 前台最大化窗口（Qoder，`(-8,-8,2568,1400)`）下触发 Caps Lock：实测 OSD 位于 z-order 置顶带（索引 12，前台窗口 35），不再被最大化窗口遮挡 |
+| 发布者/版本资源 | exe 嵌入 `VS_VERSIONINFO`：`CompanyName=wangyunfei`、`FileVersion=ProductVersion=1.8.5`；文件属性与任务管理器/Argus 启动项显示发布者 `wangyunfei`，控制面板发布者来自安装包 `AppPublisher=wangyunfei` |
 
 ## 🔨 源码编译
 
@@ -270,6 +271,7 @@ iscc installer\LiteOSD.iss
 | v1.8.2 | 2026-12-19 | 修复输入法中英文 OSD 偶发需按两次 Shift 才显示（基准采样 + 560ms 采样窗口 + 缓存静默校准）|
 | v1.8.3 | 2026-12-19 | 修复 OSD 被最大化窗口遮挡：每次显示显式 `SetWindowPos(HWND_TOPMOST)` 重新进入置顶带 |
 | v1.8.4 | 2026-12-19 | 新增 `AGENTS.md` 开发规范与自检清单（硬性约束、协议要点、验收/还原、强制双远端发布流程）|
+| v1.8.5 | 2026-12-19 | 发布者改为 `wangyunfei`；exe 嵌入 `VS_VERSIONINFO`（公司名/描述/版本），修复任务管理器启动项发布者空白 |
 
 ## 🌐 仓库
 

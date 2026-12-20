@@ -122,7 +122,7 @@ registry = "sparse+https://rsproxy.cn/index/"
 | `src/tray.rs` | 托盘图标（`Shell_NotifyIconW`）| `add()`、`remove()` |
 | `src/autostart.rs` | 开机自启（HKCU Run）| `is_enabled()`、`set_enabled()` |
 | `src/settings.rs` | HKCU 持久化（`LastHaseeMode` / `LastLenovoMode` / `LastOc` / `LastFanFull` / `Lang`）| `load_*` / `save_*` |
-| `build.rs` | 纯 Rust 生成图标 `assets/app.ico` + 手写带 `.rsrc` 段的 COFF 对象嵌入 exe | `render_png()`、`build_coff_resource()` |
+| `build.rs` | 纯 Rust 生成图标 `assets/app.ico` + `VS_VERSIONINFO` 版本资源（`CompanyName=wangyunfei`，版本取自 `CARGO_PKG_VERSION`）+ 手写带 `.rsrc` 段的 COFF 对象嵌入 exe | `render_png()`、`build_version_info()`、`build_coff_resource()` |
 
 ### 启动流程
 
@@ -235,7 +235,9 @@ main()
 
 ### 修改版本号
 
-本项目每次改动（无论修复 bug 还是新增功能）都必须递增版本号：修复升 patch，新功能升 minor。需同步更新：`Cargo.toml` 的 `version`（菜单「关于 LiteOSD vX.Y.Z」与 OSD 版本提示通过 `env!("CARGO_PKG_VERSION")` 自动跟随）、`Cargo.lock`（编译自动更新）、`installer/LiteOSD.iss` 的 `#define MyAppVersion`（安装包名与卸载列表显示）以及 `README.md` 的当前进度、安装包文件名和版本里程碑。
+本项目每次改动（无论修复 bug 还是新增功能）都必须递增版本号：修复升 patch，新功能升 minor。需同步更新：`Cargo.toml` 的 `version`（菜单「关于 LiteOSD vX.Y.Z」、OSD 版本提示与 exe 的 `VS_VERSIONINFO` 版本通过 `env!("CARGO_PKG_VERSION")` 自动跟随）、`Cargo.lock`（编译自动更新）、`installer/LiteOSD.iss` 的 `#define MyAppVersion`（安装包名与卸载列表显示）以及 `README.md` 的当前进度、安装包文件名和版本里程碑。
+
+发布者固定为 `wangyunfei`：`build.rs` 的 `PUBLISHER` 与 `installer/LiteOSD.iss` 的 `MyAppPublisher` / `VersionInfoCompany` 必须一致。任务管理器 / Argus 启动项的“发布者”读取 exe 版本资源的 `CompanyName`（缺 `VS_VERSIONINFO` 时显示为空）；控制面板「程序和功能」的发布者读取安装包 `AppPublisher`。
 
 ## ✅ 手动验收清单（发版前）
 

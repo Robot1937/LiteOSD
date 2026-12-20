@@ -7,7 +7,9 @@ use std::path::PathBuf;
 const SIZES: [u32; 6] = [16, 24, 32, 48, 64, 256];
 const RT_ICON: u32 = 3;
 const RT_GROUP_ICON: u32 = 14;
+const RT_VERSION: u32 = 16;
 const LANG_EN_US: u32 = 0x0409;
+const PUBLISHER: &str = "wangyunfei";
 
 enum Node {
     Dir(Vec<(u32, Node)>),
@@ -59,9 +61,11 @@ fn main() {
         group_entries.extend((data.len() as u32).to_le_bytes());
         group_entries.extend(id.to_le_bytes());
     }
+    let version_blob = build_version_info();
     let root = Node::Dir(vec![
         (RT_ICON, Node::Dir(icon_names)),
         (RT_GROUP_ICON, Node::Dir(vec![(1, Node::Dir(vec![(LANG_EN_US, Node::Data(group_entries))]))])),
+        (RT_VERSION, Node::Dir(vec![(1, Node::Dir(vec![(LANG_EN_US, Node::Data(version_blob))]))])),
     ]);
 
     let obj = build_coff_resource(&root);
@@ -71,6 +75,96 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         println!("cargo:rustc-link-arg={}", obj_path.display());
     }
+}
+
+// ---------- VS_VERSIONINFO（任务管理器/文件属性里的发布者=CompanyName） ----------
+
+fn pad4(b: &mut Vec<u8>) {
+    while b.len() % 4 != 0 {
+        b.push(0);
+    }
+}
+
+fn wstr(s: &str) -> Vec<u8> {
+    let mut v: Vec<u8> = Vec::new();
+    for u in s.encode_utf16() {
+        v.extend(u.to_le_bytes());
+    }
+    v.extend(0u16.to_le_bytes());
+    v
+}
+
+/// 构造一个版本资源块：header(6) + szKey + pad + Value + pad + Children + pad。
+fn ver_block(key: &str, w_value_length: u16, w_type: u16, value: &[u8], children: &[u8]) -> Vec<u8> {
+    let mut b = Vec::new();
+    b.extend(0u16.to_le_bytes()); // wLength 占位
+    b.extend(w_value_length.to_le_bytes());
+    b.extend(w_type.to_le_bytes());
+    b.extend(wstr(key));
+    pad4(&mut b);
+    b.extend(value);
+    pad4(&mut b);
+    b.extend(children);
+    pad4(&mut b);
+    let len = b.len() as u16;
+    b[0..2].copy_from_slice(&len.to_le_bytes());
+    b
+}
+
+/// 文本 String 条目：wValueLength 为 UTF-16 字数（含结尾 NUL）。
+fn ver_string(key: &str, value: &str) -> Vec<u8> {
+    let words = (value.encode_utf16().count() + 1) as u16;
+    ver_block(key, words, 1, &wstr(value), &[])
+}
+
+fn build_version_info() -> Vec<u8> {
+    let version = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".to_string());
+    let mut nums = version.split('.').map(|p| p.parse::<u16>().unwrap_or(0));
+    let major = nums.next().unwrap_or(0) as u32;
+    let minor = nums.next().unwrap_or(0) as u32;
+    let patch = nums.next().unwrap_or(0) as u32;
+    let ver_ms = (major << 16) | minor;
+    let ver_ls = patch << 16;
+
+    let mut ffi: Vec<u8> = Vec::with_capacity(52);
+    ffi.extend(0xFEEF04BDu32.to_le_bytes()); // dwSignature
+    ffi.extend(0x00010000u32.to_le_bytes()); // dwStrucVersion
+    ffi.extend(ver_ms.to_le_bytes()); // dwFileVersionMS
+    ffi.extend(ver_ls.to_le_bytes()); // dwFileVersionLS
+    ffi.extend(ver_ms.to_le_bytes()); // dwProductVersionMS
+    ffi.extend(ver_ls.to_le_bytes()); // dwProductVersionLS
+    ffi.extend(0x3Fu32.to_le_bytes()); // dwFileFlagsMask
+    ffi.extend(0u32.to_le_bytes()); // dwFileFlags
+    ffi.extend(0x00000004u32.to_le_bytes()); // dwFileOS: VOS__WINDOWS32
+    ffi.extend(1u32.to_le_bytes()); // dwFileType: VFT_APP
+    ffi.extend(0u32.to_le_bytes()); // dwFileSubtype
+    ffi.extend(0u32.to_le_bytes()); // dwFileDateMS
+    ffi.extend(0u32.to_le_bytes()); // dwFileDateLS
+
+    let strings: Vec<u8> = [
+        ("CompanyName", PUBLISHER),
+        ("FileDescription", "LiteOSD"),
+        ("FileVersion", version.as_str()),
+        ("InternalName", "LiteOSD"),
+        ("LegalCopyright", "Copyright (c) 2026 wangyunfei"),
+        ("OriginalFilename", "LiteOSD.exe"),
+        ("ProductName", "LiteOSD"),
+        ("ProductVersion", version.as_str()),
+    ]
+    .iter()
+    .flat_map(|(k, v)| ver_string(k, v))
+    .collect();
+
+    // 040904b0 = 语言 0x0409（en-US）+ 代码页 0x04B0（Unicode）
+    let table = ver_block("040904b0", 0, 1, &[], &strings);
+    let sfi = ver_block("StringFileInfo", 0, 1, &[], &table);
+    // Translation: 低 16 位语言 0x0409，高 16 位代码页 0x04B0
+    let trans = ver_block("Translation", 4, 0, &0x04B0_0409u32.to_le_bytes(), &[]);
+    let vfi = ver_block("VarFileInfo", 0, 1, &[], &trans);
+
+    let mut children = sfi;
+    children.extend(vfi);
+    ver_block("VS_VERSION_INFO", 52, 0, &ffi, &children)
 }
 
 // ---------- COFF 资源对象 ----------

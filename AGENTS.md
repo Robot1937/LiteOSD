@@ -48,7 +48,8 @@ build.bat                         # 自动 subst X: 映射 ASCII 盘符后 cargo
 
 - GNU `ld`/`dlltool` 无法处理中文路径，**不要**在中文目录直接 `cargo build`；`build.bat` 内做 `subst X:`。
 - 产物：`target\x86_64-pc-windows-gnu\release\LiteOSD.exe`、`dist\LiteOSD-Setup-<版本>.exe`。
-- `build.rs` 纯 Rust 生成 `assets/app.ico` 并手写 COFF `.rsrc` 嵌入 exe；不要改回 windres / `.res`（GNU ld 不接受）。
+- `build.rs` 纯 Rust 生成 `assets/app.ico`，嵌入 `VS_VERSIONINFO`（`CompanyName=wangyunfei`，版本取自 `CARGO_PKG_VERSION`）并手写 COFF `.rsrc` 嵌入 exe；不要改回 windres / `.res`（GNU ld 不接受）。
+- 发布者固定 `wangyunfei`：`build.rs` 的 `PUBLISHER` 与 `installer/LiteOSD.iss` 的 `MyAppPublisher` / `VersionInfoCompany` 必须一致。任务管理器和 Argus 启动项的发布者读取 exe 版本资源的 `CompanyName`；控制面板「程序和功能」的发布者读取安装包 `AppPublisher`。
 
 ### 模块一览
 

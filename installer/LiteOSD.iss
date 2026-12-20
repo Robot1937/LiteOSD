@@ -1,7 +1,7 @@
 #define MyAppName "轻量 OSD"
-#define MyAppVersion "1.8.4"
+#define MyAppVersion "1.8.5"
 #define MyAppExeName "LiteOSD.exe"
-#define MyAppPublisher "LiteOSD"
+#define MyAppPublisher "wangyunfei"
 
 [Setup]
 AppId={{7B2E4C1A-9D3F-4A6E-B8C1-5F0D2E7A9B14}
@@ -24,6 +24,8 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
+VersionInfoCompany=wangyunfei
+VersionInfoProductName=LiteOSD
 
 [Languages]
 Name: "chs"; MessagesFile: "ChineseSimplified.isl"
