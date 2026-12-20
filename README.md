@@ -13,7 +13,7 @@
   - 联想电脑（WMI `LENOVO_GAMEZONE_DATA`）：安静 / 均衡 / 性能 / 极客
 - 不依赖任何第三方 crate（`Cargo.lock` 无外部包），不用装运行库，开机自启常驻托盘
 
-> **当前进度**：v1.9.1 ✅ | 神舟侧 6 项功能 + 后台服务压制全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB | 附 [开发手册](docs/DEVELOPMENT.md) 与 [AGENTS.md](AGENTS.md)
+> **当前进度**：v1.9.2 ✅ | 神舟侧 6 项功能 + 后台服务压制全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB | 附 [开发手册](docs/DEVELOPMENT.md) 与 [AGENTS.md](AGENTS.md)
 
 ## ✨ 核心功能
 
@@ -168,7 +168,7 @@
 | GitHub Releases | https://github.com/Robot1937/LiteOSD/releases |
 | Gitee Releases | https://gitee.com/robot1937/LiteOSD/releases |
 
-下载 `LiteOSD-Setup-1.9.1.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
+下载 `LiteOSD-Setup-1.9.2.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
 
 ## 🎮 使用说明
 
@@ -230,8 +230,29 @@
 | 中英文切换 | `Lang=1` 启动后 OSD 截图检查：英文 Office / Gaming / Turbo 文案完整无溢出；`Lang` 持久化读写正常；未设置 `Lang` 时按系统语言（本机 zh-CN → 中文）|
 | 输入法中英文 OSD | 本机 Sogou 实测 Shift 单按：中文 `0x401` ⇄ 英文 `0x0`，OSD 分别显示蓝色「中 / 中文」与灰色「英 / 英文」；English 界面显示 `EN / Input Method / English`，截图检查无溢出；连续 6 次切换每次均立即弹 OSD（采样窗口 + 缓存校准修复偶发需按两次）|
 | OSD 置顶层级 | 前台最大化窗口（Qoder，`(-8,-8,2568,1400)`）下触发 Caps Lock：实测 OSD 位于 z-order 置顶带（索引 12，前台窗口 35），不再被最大化窗口遮挡 |
-| 后台服务压制 | 实测开启：提权辅助进程暂停 `WSearch`（其余候选服务本机未运行），账本/状态文件正确；关闭、退出 `WM_CLOSE`、强杀主进程三种路径均在 ~0.5s 内恢复 `WSearch`、辅助进程退出、账本清除；中文/英文 OSD 截图无溢出 |
-| 发布者/版本资源 | exe 嵌入 `VS_VERSIONINFO`：`CompanyName=wangyunfei`、`FileVersion=ProductVersion=1.9.1`；文件属性与任务管理器/Argus 启动项显示发布者 `wangyunfei`，控制面板发布者来自安装包 `AppPublisher=wangyunfei` |
+| 后台服务压制 | 实测开启：提权辅助进程暂停 `WSearch`（其余候选服务本机未运行），账本/状态文件正确；关闭、退出 `WM_CLOSE`、强杀主进程三种路径均在 ~0.5s 内恢复 `WSearch`、辅助进程退出、账本清除；中文/英文 OSD 截图无溢出；开启/关闭资源占用对照见下方专项实测 |
+| 发布者/版本资源 | exe 嵌入 `VS_VERSIONINFO`：`CompanyName=wangyunfei`、`FileVersion=ProductVersion=1.9.2`；文件属性与任务管理器/Argus 启动项显示发布者 `wangyunfei`，控制面板发布者来自安装包 `AppPublisher=wangyunfei` |
+
+### 后台服务压制开启 / 关闭对照实测（v1.9.1 安装版，本机 Windows 11）
+
+测试环境：本机 2560×1440 @150%，前台运行游戏（QQ 飞车 2.0）作为背景负载；通过开关同一提权辅助进程链路采样，每状态连续采样 8 次（1 次/秒）取均值：
+
+| 指标 | 关闭压制（WSearch 正常运行） | 开启压制（暂停 WSearch） | 关闭后恢复 |
+| --- | --- | --- | --- |
+| WSearch 服务状态 | Running × 8 | Stopped × 8 | Running × 4 |
+| `SearchIndexer.exe` 进程 | 存在 × 8 | 不存在 × 8 | 存在 × 4 |
+| SearchIndexer 工作集均值 | 26.3 MB | 0 MB | 27.6 MB |
+| SearchIndexer 私有内存均值 | 13.0 MB | 0 MB | 13.6 MB |
+| SearchIndexer 句柄数均值 | 836 | 0 | 840 |
+| SearchIndexer CPU / 磁盘 IO（空闲采样） | 0% / 0 MB/s | 0% / 0 MB/s | 1.25% / 0 MB/s（重启后索引校验补偿） |
+| 系统可用物理内存均值 | 25,170 MB | 25,011 MB | 25,115 MB |
+
+结论：
+
+- **有区别**：开启后 `WSearch` 停止，其宿主进程 `SearchIndexer.exe` 完全退出，直接释放约 26–30 MB 工作集、约 13 MB 私有内存、约 840 个句柄和 9 个线程；关闭后服务与进程自动恢复。
+- **本机可测到的候选服务只有 WSearch**：`WMPNetworkSvc` 已禁用、`MapsBroker` / `RetailDemo` 本来已停止、`DiagTrack` 停留在 StartPending，因此其余 4 个候选服务没有可观测的状态变化；其他机器上正在运行的 `DiagTrack` 等服务同样会被暂停。
+- **空闲 CPU / 磁盘 IO 没有可测收益**：SearchIndexer 空闲时 CPU 与磁盘 IO 本来就是 0，两种状态无差异；系统可用物理内存受前台游戏波动影响大于释放的 ~26 MB，不能据此下总体内存收益结论。
+- **适用场景与局限**：收益主要来自停止后台服务进程常驻占用的内存/句柄，以及避免这些服务被系统定时唤醒时争抢 CPU/磁盘（空闲场景无法量化；本机未测游戏帧率 / 1% Low 变化）。关闭压制重新启动 WSearch 后索引器有一次约 1% CPU 的启动校验开销。该开关不是「提升空闲性能」的手段，而是释放内存/句柄并阻止这些后台服务继续活动。
 
 ## 🔨 源码编译
 
@@ -283,6 +304,7 @@ iscc installer\LiteOSD.iss
 | v1.8.5 | 2026-12-19 | 发布者改为 `wangyunfei`；exe 嵌入 `VS_VERSIONINFO`（公司名/描述/版本），修复任务管理器启动项发布者空白 |
 | v1.9.0 | 2026-12-20 | 新增「后台服务压制」手动开关：提权辅助进程暂停/恢复 `WSearch` 等 5 个可牺牲系统服务，账本落盘，关闭/退出/主进程异常退出自动恢复 |
 | v1.9.1 | 2026-12-20 | 加固后台服务压制恢复：账本丢失/损坏时回退到辅助进程内存中的服务列表；开机标识改用系统启动时间，避免时钟校准误判 |
+| v1.9.2 | 2026-12-20 | 补充「后台服务压制开启 / 关闭对照实测」报告到 README |
 
 ## 🌐 仓库
 
