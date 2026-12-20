@@ -13,7 +13,7 @@
   - 联想电脑（WMI `LENOVO_GAMEZONE_DATA`）：安静 / 均衡 / 性能 / 极客
 - 不依赖任何第三方 crate（`Cargo.lock` 无外部包），不用装运行库，开机自启常驻托盘
 
-> **当前进度**：v1.8.3 ✅ | 神舟侧 6 项功能全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB | 附 [开发手册](docs/DEVELOPMENT.md)
+> **当前进度**：v1.8.4 ✅ | 神舟侧 6 项功能全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB | 附 [开发手册](docs/DEVELOPMENT.md) 与 [AGENTS.md](AGENTS.md)
 
 ## ✨ 核心功能
 
@@ -128,6 +128,7 @@
 ```text
 神舟电脑调度器/                       ← 项目根（本地路径，仓库名 LiteOSD）
 ├── README.md                        ← 本文件
+├── AGENTS.md                        ← 开发规范与收尾自检清单（AI 代理 / 贡献者必读）
 ├── LICENSE                          ← MIT
 ├── docs/
 │   └── DEVELOPMENT.md               ← 开发手册（环境 / IDE / 代码导读 / 扩展指南 / 发版流程）
@@ -163,7 +164,7 @@
 | GitHub Releases | https://github.com/Robot1937/LiteOSD/releases |
 | Gitee Releases | https://gitee.com/robot1937/LiteOSD/releases |
 
-下载 `LiteOSD-Setup-1.8.3.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
+下载 `LiteOSD-Setup-1.8.4.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
 
 ## 🎮 使用说明
 
@@ -240,6 +241,8 @@ subst X: /d
 产物：`target\x86_64-pc-windows-gnu\release\LiteOSD.exe`
 
 > 📚 新开发者请先读 **[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)**：环境搭建、IDE 配置（VS Code + rust-analyzer / RustRover）、代码导读、扩展指南、手动验收清单与发版流程。
+>
+> 🤖 AI 代理 / 贡献者修改代码或发版前必读 **[AGENTS.md](AGENTS.md)**：硬性约束、协议要点、测试还原要求、强制版本与双远端发布流程及收尾自检清单。
 
 打包安装程序（需要 Inno Setup 7 的 `ISCC.exe`）：
 
@@ -266,6 +269,7 @@ iscc installer\LiteOSD.iss
 | v1.8.1 | 2026-12-19 | 显示语言默认跟随系统语言（中文系统→中文，其他语言→English），保留用户手动选择覆盖 |
 | v1.8.2 | 2026-12-19 | 修复输入法中英文 OSD 偶发需按两次 Shift 才显示（基准采样 + 560ms 采样窗口 + 缓存静默校准）|
 | v1.8.3 | 2026-12-19 | 修复 OSD 被最大化窗口遮挡：每次显示显式 `SetWindowPos(HWND_TOPMOST)` 重新进入置顶带 |
+| v1.8.4 | 2026-12-19 | 新增 `AGENTS.md` 开发规范与自检清单（硬性约束、协议要点、验收/还原、强制双远端发布流程）|
 
 ## 🌐 仓库
 
