@@ -70,6 +70,8 @@ pub enum Toast {
     Geek(bool),
     /// 极客模式需接通电源
     GeekBlocked,
+    /// 后台服务压制开/关
+    Boost(bool),
     /// 关于 / 当前版本
     About,
     /// 提权被拒绝 / 取消
@@ -235,6 +237,18 @@ fn look(toast: Toast) -> Look {
             badge: COL_OFF_BADGE,
             badge_text: COL_OFF_BADGE_TEXT,
             sub: COL_WARN_SUB,
+        },
+        Toast::Boost(on) => Look {
+            glyph: lang::t("压", "S"),
+            glyph_px: 27.0,
+            title: lang::t("服务压制", "Service Boost"),
+            subtitle: lang::t(
+                if on { "后台服务已暂停" } else { "后台服务已恢复" },
+                if on { "Services Paused" } else { "Services Resumed" },
+            ),
+            badge: if on { COL_ON_BADGE } else { COL_OFF_BADGE },
+            badge_text: if on { COL_ON_BADGE_TEXT } else { COL_OFF_BADGE_TEXT },
+            sub: if on { COL_ON_SUB } else { COL_OFF_SUB },
         },
         Toast::About => Look {
             glyph: "i",

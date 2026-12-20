@@ -108,7 +108,8 @@ registry = "sparse+https://rsproxy.cn/index/"
 
 | 文件 | 职责 | 关键入口 / 函数 |
 | --- | --- | --- |
-| `src/main.rs` | 入口、平台识别、托盘菜单、热键、键盘钩子、提权辅助模式、watcher、启动恢复 | `main()`、`show_menu()`、`main_wndproc()`、`keyboard_hook()`、`try_elevated_mode()`、`elevate_run()`、`toggle_geek()`、`restore_on_startup()` |
+| `src/main.rs` | 入口、平台识别、托盘菜单、热键、键盘钩子、提权辅助模式、watcher、启动恢复 | `main()`、`show_menu()`、`main_wndproc()`、`keyboard_hook()`、`try_elevated_mode()`、`elevate_run()`、`elevate_spawn()`、`toggle_geek()`、`toggle_boost()`、`restore_on_startup()` |
+| `src/boost.rs` | 后台服务压制：提权辅助进程、SCM 服务暂停/恢复、账本与状态文件 | `launch()`、`stop()`、`run_host()` |
 | `src/osd.rs` | 分层窗口 OSD：渲染、动画、Toast 样式表 | `Osd::show(Toast)`、`render()`、`look()`、`create_window()` |
 | `src/ec.rs` | 神舟 EC 端口驱动访问：性能模式 + 风扇全速 | `get_mode()`、`set_mode()`、`get_fan_full()`、`set_fan_full()` |
 | `src/dgpu.rs` | 神舟独显直连：UEFI `SaSetup` 读写、显示适配器状态推断 | `apply()`（提权进程内）、`state_display()` |
@@ -128,7 +129,7 @@ registry = "sparse+https://rsproxy.cn/index/"
 
 ```text
 main()
- ├─ try_elevated_mode()          # 含 --elev-dgpu= / --elev-oc= 参数 → 执行敏感写入后 exit(code)
+ ├─ try_elevated_mode()          # 含 --elev-dgpu= / --elev-oc= / --elev-boost-host= 参数 → 执行敏感写入/服务压制宿主后 exit(code)
  ├─ 单实例互斥 Local\LiteOSD_SingleInstance
  ├─ gp::startup()                # GDI+
  ├─ 平台识别: ec::get_mode() 成功 → 神舟；否则 wmi::lenovo_state() → 联想
@@ -159,6 +160,14 @@ main()
    ──▶ 与 KNOWN_MODE / KNOWN_LENOVO 比较，变了 → 存设置 + power::sync_* + PostMessage(WM_MODE_CHANGED / WM_LENOVO_CHANGED)
    ──▶ main_wndproc → osd.show(Toast::Mode / LenovoMode)
 
+⑤ 后台服务压制（手动菜单开关）：
+   菜单勾选「后台服务压制」→ boost::launch()
+   ──▶ elevate_spawn("--elev-boost-host=<主进程PID>") → 提权辅助进程 run_host()
+   ──▶ 先恢复同开机残留账本 → 记录正在运行的候选服务并写账本 → ControlService(STOP)
+   ──▶ 写 boost_status.txt=ok 并 SetEvent(Ready)；主进程据此弹 Toast::Boost(true)
+   ──▶ 辅助进程持有主进程句柄等待 Stop 事件或主进程退出
+   ──▶ 关闭开关 / 退出 / 强杀主进程 → StartServiceW 逆序恢复 → 删除账本 → 退出
+
 ④ 输入法中英文 OSD：
    keyboard_hook（Shift 单按 / Ctrl+Space / Win+Space）或 ime_win_event（SetWinEventHook IME 事件）
    ──▶ PostMessage(WM_IME_CHECK)：立即采样基准状态 IME_BASE
@@ -179,7 +188,9 @@ main()
                     └─ 退出码 0=成功；主进程据此弹 OSD 并更新缓存/注册表
 ```
 
-用户取消 UAC → `ShellExecuteExW` 失败 → `elevate_run` 返回 `None` → OSD「需要权限」。
+后台服务压制使用同一套提权机制，但辅助进程在开关开启期间常驻：主进程 `elevate_spawn("--elev-boost-host=<主进程PID>")` 不等待退出，而是用命名事件 `Local\LiteOSD_BoostStop` / `Local\LiteOSD_BoostReady` 与辅助进程握手；辅助进程 `boost::run_host()` 暂停 5 个可牺牲系统服务后等待停止事件或主进程句柄 signaled，随后恢复并退出。账本与状态文件在 `%LOCALAPPDATA%\LiteOSD\`。
+
+用户取消 UAC → `ShellExecuteExW` 失败 → `elevate_run`/`elevate_spawn` 返回 `None` → OSD「需要权限」。
 
 ## 🔌 协议层注意事项（改硬件相关代码前必读）
 
@@ -191,6 +202,7 @@ main()
 - **WMI（`wmi.rs`）**：`IWbemServices` 的 vtable 索引不是直觉顺序——`ExecQuery=20`、`ExecMethod=24`（`GetObject=6`）；`IWbemClassObject`：`Get=4 / Put=5 / SpawnInstance=15 / GetMethod=19`；`IEnumWbemClassObject::Next=4`。改动前对照 wbemcli.idl。`SetSmartFanMode` 的入参是 `Param::Int("Data", mode)`（VT_I4）。
 - **IME 注入**：只要对隐藏主窗口调用 `SetForegroundWindow` 或弹菜单，输入法（实测搜狗）就会往进程注入 ~35 MB DLL。`disable_ime()` 在启动时已禁用本进程 IME/TSF 并解绑窗口上下文，**不要删**；如果新增需要置前台的窗口，记得一并 `ImmAssociateContextEx(hwnd, null, 0)`。
 - **Windows 电源模式（`power.rs`）**：`powrprof.dll` 的 `PowerSetActiveOverlayScheme(GUID)` 按值传 16 字节 GUID（Rust `extern "system"` 与 MS x64 ABI 一致），成功返回 0；平衡 `00000000-0000-0000-0000-000000000000`、最佳性能 `ded574b5-45a0-4f42-8737-46345c09c238`。函数缺失（旧系统）时静默跳过，不要弹窗打扰。验证方法：查注册表 `HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\ActiveOverlayAcPowerScheme`。
+- **后台服务压制（`boost.rs`）**：仅暂停/恢复运行状态（不改启动类型，不改配置），只处理 `WSearch` / `WMPNetworkSvc` / `MapsBroker` / `DiagTrack` / `RetailDemo` 且仅限当时为 `SERVICE_RUNNING` 的项；停止前先原子写账本（含开机时间，分钟级），恢复按逆序 `StartServiceW` 并轮询确认，失败保留账本。辅助进程必须持有主进程句柄，主进程崩溃/强杀后自动恢复；`WM_CLOSE` / `WM_QUERYENDSESSION` / `WM_ENDSESSION` 需先同步收尾。
 - **输入法状态（`ime.rs`）**：不要在本进程调用 `ImmGetContext` / TSF（会诱发 IME 注入）。正确做法：`GetKeyboardLayout(前台线程)` 判中文布局（`0x0804/0x0404/0x0C04/0x1004`），中文布局下 `ImmGetDefaultIMEWnd(前台窗口)` → `SendMessageTimeoutW(ime, WM_IME_CONTROL, IMC_GETCONVERSIONMODE, 0, SMTO_ABORTIFHUNG, 100, &r)`，`r & 1`（`IME_CMODE_NATIVE`）为 1 即中文（Sogou 实测中文 `0x401`、英文 `0x0`）。键盘钩子先于 IME 收到按键，**不能只延迟一次查询**（Sogou 约 44ms 翻转，系统繁忙时更晚，且启动/鼠标切换可能让缓存过期导致“按两次才显示”）：必须在 WM_IME_CHECK 先记基准 `IME_BASE`，再用 70ms×8 采样窗口比较基准与 `IME_KNOWN`，并由 watcher 每 2s 静默校准。`SetWinEventHook(0x80..0x82)` 回调只负责 PostMessage。
 
 ## 🧩 常见扩展怎么做
@@ -256,6 +268,7 @@ main()
 | 11 | Windows 电源模式联动 | 切狂暴 / 极客 → `ActiveOverlayAcPowerScheme` 变 `ded574b5-…`（最佳性能）；切办公 → 全 0（平衡）；游戏不改动；外部切换与开机恢复同样联动 |
 | 12 | 中英文切换 | 删除 `HKCU\Software\LiteOSD\Lang` 后启动：跟随系统显示语言（中文系统→中文，其他语言→English）；菜单选 English：OSD 弹 `Language / English`，菜单/托盘提示全英文，写入 `Lang=1` 重启保持；切回「中文」恢复 |
 | 13 | 输入法中英文 OSD | 在任意输入框按 Shift 单按 / Ctrl+Space / Win+Space：中文 → 蓝色「中 / 中文」，英文 → 灰色「英 / 英文」；不输入文字、不抢焦点；English 界面显示 `EN / Input Method / English` |
+| 14 | 后台服务压制 | 勾选「后台服务压制」：提权后 OSD 显示「服务压制 / 后台服务已暂停」，原本运行的候选服务停止、账本生成；取消勾选 / 退出 / 强杀主进程后服务恢复、辅助进程退出、账本删除；中英文 OSD 不溢出 |
 
 ## 🚀 发版与同步流程
 
@@ -290,6 +303,7 @@ git push "https://x-access-token:<令牌>@github.com/Robot1937/LiteOSD.git" main
 | --- | --- |
 | `ld: cannot open output file …\xc9\xf1…` / `file format not recognized` | GNU ld 不认中文路径 → 用 `build.bat`（`subst X:`）或从 `X:\` 编译 |
 | `dlltool.exe: program not found` | 旧方案依赖 windows-sys 时的报错；本项目现已零依赖，出现说明引入了需要 raw-dylib 的 crate，改用 `#[link]` 手写 |
+| 后台服务压制勾选后提示「操作失败」 | 候选服务未运行或停止失败不算失败；检查 `%LOCALAPPDATA%\LiteOSDoost_status.txt`、`service_ledger.txt` 和 UAC 是否被取消；`taskkill /F /IM LiteOSD.exe` 会连同辅助进程一起结束，重启后服务会自动恢复 |
 | 切换独显直连/超频提示「需要权限」 | 从 `subst` 盘符运行导致提权进程找不到 exe；复制到真实路径或安装版再试；或 UAC 被取消 |
 | 打开托盘菜单后内存暴涨 30+ MB | IME（搜狗等）注入；确认 `disable_ime()` 在 `tray::add` 之后、菜单首次弹出之前被调用 |
 | Gitee 简介/Release 说明乱码 | 中文经 Windows curl 变 GBK；用 Python UTF-8 重新 PATCH（仓库简介用 `PATCH /repos/{owner}/{repo}` 且需带 `name` 参数；空仓库必须先推代码才能设公开）|

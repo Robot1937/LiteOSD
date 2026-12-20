@@ -1,5 +1,5 @@
 #define MyAppName "轻量 OSD"
-#define MyAppVersion "1.8.5"
+#define MyAppVersion "1.9.0"
 #define MyAppExeName "LiteOSD.exe"
 #define MyAppPublisher "wangyunfei"
 

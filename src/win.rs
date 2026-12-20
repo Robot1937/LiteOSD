@@ -135,6 +135,17 @@ pub struct SYSTEM_POWER_STATUS {
 }
 
 #[repr(C)]
+pub struct SERVICE_STATUS {
+    pub dwServiceType: u32,
+    pub dwCurrentState: u32,
+    pub dwControlsAccepted: u32,
+    pub dwWin32ExitCode: u32,
+    pub dwServiceSpecificExitCode: u32,
+    pub dwCheckPoint: u32,
+    pub dwWaitHint: u32,
+}
+
+#[repr(C)]
 pub struct LUID {
     pub LowPart: u32,
     pub HighPart: i32,
@@ -220,6 +231,8 @@ pub const SWP_NOACTIVATE: u32 = 0x0010;
 pub const WM_NULL: u32 = 0x0000;
 pub const WM_DESTROY: u32 = 0x0002;
 pub const WM_CLOSE: u32 = 0x0010;
+pub const WM_QUERYENDSESSION: u32 = 0x0011;
+pub const WM_ENDSESSION: u32 = 0x0016;
 pub const WM_MOUSEACTIVATE: u32 = 0x0021;
 pub const WM_KEYDOWN: u32 = 0x0100;
 pub const WM_SYSKEYDOWN: u32 = 0x0104;
@@ -242,6 +255,21 @@ pub const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
 pub const INVALID_HANDLE_VALUE: HANDLE = -1isize as HANDLE;
 pub const WAIT_OBJECT_0: u32 = 0;
 pub const WAIT_ABANDONED: u32 = 0x80;
+pub const INFINITE: u32 = 0xFFFF_FFFF;
+pub const SYNCHRONIZE: u32 = 0x0010_0000;
+pub const EVENT_MODIFY_STATE: u32 = 0x0002;
+
+pub const SC_MANAGER_CONNECT: u32 = 0x0001;
+pub const SERVICE_QUERY_STATUS: u32 = 0x0004;
+pub const SERVICE_START: u32 = 0x0010;
+pub const SERVICE_STOP: u32 = 0x0020;
+pub const SERVICE_CONTROL_STOP: u32 = 1;
+pub const SERVICE_STOPPED: u32 = 1;
+pub const SERVICE_STOP_PENDING: u32 = 3;
+pub const SERVICE_RUNNING: u32 = 4;
+pub const SERVICE_PAUSED: u32 = 7;
+pub const ERROR_SERVICE_DOES_NOT_EXIST: u32 = 1060;
+pub const ERROR_SERVICE_ALREADY_RUNNING: u32 = 1056;
 
 pub const MA_NOACTIVATE: isize = 3;
 
@@ -347,6 +375,25 @@ extern "system" {
     ) -> BOOL;
     pub fn CloseHandle(hObject: HANDLE) -> BOOL;
     pub fn WaitForSingleObject(hHandle: HANDLE, dwMilliseconds: u32) -> u32;
+    pub fn WaitForMultipleObjects(
+        nCount: u32,
+        lpHandles: *const HANDLE,
+        bWaitAll: BOOL,
+        dwMilliseconds: u32,
+    ) -> u32;
+    pub fn CreateEventW(
+        lpEventAttributes: *const c_void,
+        bManualReset: BOOL,
+        bInitialState: BOOL,
+        lpName: PCWSTR,
+    ) -> HANDLE;
+    pub fn OpenEventW(dwDesiredAccess: u32, bInheritHandle: BOOL, lpName: PCWSTR) -> HANDLE;
+    pub fn SetEvent(hEvent: HANDLE) -> BOOL;
+    pub fn ResetEvent(hEvent: HANDLE) -> BOOL;
+    pub fn OpenProcess(dwDesiredAccess: u32, bInheritHandle: BOOL, dwProcessId: u32) -> HANDLE;
+    pub fn GetCurrentProcessId() -> u32;
+    pub fn GetTickCount64() -> u64;
+    pub fn GetSystemTimeAsFileTime(lpSystemTimeAsFileTime: *mut u64);
     pub fn ReleaseMutex(hMutex: HANDLE) -> BOOL;
     pub fn Sleep(dwMilliseconds: u32);
     pub fn GetCommandLineW() -> PCWSTR;
@@ -553,5 +600,23 @@ extern "system" {
         BufferLength: u32,
         PreviousState: *mut c_void,
         ReturnLength: *mut u32,
+    ) -> BOOL;
+    pub fn OpenSCManagerW(
+        lpMachineName: PCWSTR,
+        lpDatabaseName: PCWSTR,
+        dwDesiredAccess: u32,
+    ) -> HANDLE;
+    pub fn OpenServiceW(hSCManager: HANDLE, lpServiceName: PCWSTR, dwDesiredAccess: u32) -> HANDLE;
+    pub fn CloseServiceHandle(hSCObject: HANDLE) -> BOOL;
+    pub fn QueryServiceStatus(hService: HANDLE, lpServiceStatus: *mut SERVICE_STATUS) -> BOOL;
+    pub fn ControlService(
+        hService: HANDLE,
+        dwControl: u32,
+        lpServiceStatus: *mut SERVICE_STATUS,
+    ) -> BOOL;
+    pub fn StartServiceW(
+        hService: HANDLE,
+        dwNumServiceArgs: u32,
+        lpServiceArgVectors: *const PCWSTR,
     ) -> BOOL;
 }

@@ -13,7 +13,7 @@
   - 联想电脑（WMI `LENOVO_GAMEZONE_DATA`）：安静 / 均衡 / 性能 / 极客
 - 不依赖任何第三方 crate（`Cargo.lock` 无外部包），不用装运行库，开机自启常驻托盘
 
-> **当前进度**：v1.8.5 ✅ | 神舟侧 6 项功能全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB | 附 [开发手册](docs/DEVELOPMENT.md) 与 [AGENTS.md](AGENTS.md)
+> **当前进度**：v1.9.0 ✅ | 神舟侧 6 项功能 + 后台服务压制全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB | 附 [开发手册](docs/DEVELOPMENT.md) 与 [AGENTS.md](AGENTS.md)
 
 ## ✨ 核心功能
 
@@ -31,6 +31,7 @@
 | ⑩ | 🔋 Windows 电源模式联动 | 切狂暴 / 极客 / 联想性能 / 极客 → Windows「最佳性能」· 切办公 / 安静 → 「平衡」· 游戏 / 均衡不改动 · 外部切换与开机恢复同步联动 |
 | ⑪ | 🌐 中英文切换 | 菜单「显示语言 › 中文 / English」· 默认跟随系统显示语言（中文系统→中文，其余语言一律 English）· 手动选择后持久化到 `HKCU\Software\LiteOSD\Lang` 覆盖默认 · 菜单 / OSD / 托盘提示全部双语 |
 | ⑫ | 🔤 输入法中英文 OSD | 输入法切中/英时底部弹提示：蓝色「中 / 中文」/ 灰色「英 / 英文」· 支持 Shift 单按、Ctrl+Space、Win+Space 与 IME WinEvent · 只读前台状态不注入 IME |
+| ⑬ | 🧹 后台服务压制 | 手动菜单开关（不跟随性能模式 / 不自动识别）· 提权辅助进程暂停 `WSearch` / `WMPNetworkSvc` / `MapsBroker` / `DiagTrack` / `RetailDemo` · 账本落盘、关闭/退出/主进程异常退出自动恢复 · OSD 双语提示 |
 
 ### 托盘菜单布局
 
@@ -45,6 +46,7 @@
 联想电脑性能模式 >            ← 在神舟机器上整项置灰
 ├── 安静模式 / 均衡模式 / 性能模式
 └── 极客模式
+✓ 后台服务压制    需管理员    ← 手动开关
 ──────────
 ✓ 开机自启
 显示语言 >                    ← 中文 / English 二选一
@@ -119,7 +121,8 @@
 | 联想模式 | 手写 WMI COM 客户端（vtable 调用，对照 Wine `wbemcli.idl` 核对索引）|
 | 电源模式联动 | `powrprof.dll` 的 `PowerSetActiveOverlayScheme`（运行时 `LoadLibrary` 解析，缺失时静默跳过）|
 | 输入法状态 | `imm32.dll` 的 `ImmGetDefaultIMEWnd` + `WM_IME_CONTROL(IMC_GETCONVERSIONMODE)`（运行时解析，只读前台 IME 窗口）|
-| 提权 | `ShellExecuteExW("runas")` 自提权辅助进程（`--elev-dgpu` / `--elev-oc`）|
+| 提权 | `ShellExecuteExW("runas")` 自提权辅助进程（`--elev-dgpu` / `--elev-oc` 一次性；`--elev-boost-host` 在服务压制开启期间存活）|
+| 服务压制 | SCM `OpenSCManagerW` / `ControlService(STOP)` / `StartServiceW`（仅暂停/恢复运行状态，不改启动类型；账本 `%LOCALAPPDATA%\LiteOSD\service_ledger.txt`）|
 | 打包 | Inno Setup 7（中文向导，含开机自启任务与卸载）|
 | 构建 | `cargo build --release --target x86_64-pc-windows-gnu`（GNU 工具链，免 VS / Windows SDK）|
 
@@ -142,6 +145,7 @@
 │   └── ChineseSimplified.isl        ← 安装向导中文语言文件
 └── src/
     ├── main.rs                      ← 入口：平台识别、托盘菜单、热键、提权辅助模式、轮询、键盘钩子
+    ├── boost.rs                     ← 后台服务压制：提权辅助进程、服务暂停/恢复、账本
     ├── osd.rs                       ← 分层窗口 OSD：DIB 渲染、动画、Toast 样式
     ├── ec.rs                        ← 神舟 EC 端口访问：性能模式 + 风扇全速
     ├── dgpu.rs                      ← 神舟独显直连：UEFI SaSetup 读写 + 显示适配器推断
@@ -164,7 +168,7 @@
 | GitHub Releases | https://github.com/Robot1937/LiteOSD/releases |
 | Gitee Releases | https://gitee.com/robot1937/LiteOSD/releases |
 
-下载 `LiteOSD-Setup-1.8.5.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
+下载 `LiteOSD-Setup-1.9.0.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
 
 ## 🎮 使用说明
 
@@ -175,6 +179,7 @@
 | 全局热键 `Ctrl+Alt+Q` | 循环切换当前检测到的平台模式（开机自启后全局生效）|
 | 托盘左键单击 | 预览当前 Caps Lock 状态 |
 | 托盘右键 → 关于 LiteOSD vX.Y.Z | 点击后 OSD 提示当前版本号（编译期取自 `Cargo.toml`）|
+| 托盘右键 → 后台服务压制 | 手动开关：开启后提权辅助进程暂停 `WSearch` / `WMPNetworkSvc` / `MapsBroker` / `DiagTrack` / `RetailDemo`，关闭或退出程序/注销关机时恢复；不跟随性能模式、不自动识别游戏 |
 | 托盘右键 → 开机自启 / 退出 | 切换 HKCU Run 自启项 / 退出程序 |
 | 模式联动 Windows 电源模式 | 神舟狂暴 / 极客、联想性能 / 极客 → 「最佳性能」；神舟办公 / 联想安静 → 「平衡」；游戏 / 均衡不改动 |
 | 托盘右键 → 显示语言 | 子菜单选「中文」或「English」，即时刻切换菜单、OSD、托盘提示语言并记住选择；未选择过时默认跟随系统显示语言（中文→中文，其他→English）|
@@ -184,6 +189,7 @@
 
 - 普通权限即可使用：Caps/Num OSD、神舟性能模式、风扇全速、联想性能模式
 - **独显直连、超频模式（及首次开启极客模式时的超频部分）需要管理员**：程序通过 UAC 以管理员身份重新运行自身执行写入（`--elev-dgpu=1` / `--elev-oc=1`），用户拒绝授权则弹「需要权限」OSD
+- **后台服务压制需要管理员**：开启时通过 UAC 启动提权辅助进程（`--elev-boost-host=<主进程PID>`），它在开启期间存活并负责暂停/恢复服务；关闭、退出程序或主进程被结束时自动恢复。用户拒绝授权则弹「需要权限」OSD
 - 本机若关闭了 UAC 提示则提权静默完成；标准 UAC 设置下会弹一次授权框
 - 用 `subst` 虚拟盘里的 exe 运行时，提权进程看不到该盘符（会提示需要权限）——独显直连/超频请用安装版或复制到真实路径
 
@@ -194,6 +200,7 @@
 - Windows 电源模式联动依赖 Win11 的 overlay API（`PowerSetActiveOverlayScheme`），旧版系统缺失该导出时静默跳过；只写入当前供电状态对应的电源模式
 - 输入法状态通过 IMM32 读取前台窗口的默认 IME 窗口，纯 TSF 且不兼容 IMM32 的输入法可能无法读取（静默跳过、不误弹）；鼠标点击输入法状态栏切换依赖输入法派发 IME WinEvent，未派发时不会弹 OSD
 - 独显直连切换后需要你自行重启电脑才会应用
+- 后台服务压制只暂停上述 5 个服务的运行状态（不修改启动类型，不改打印服务链）；若主进程与提权辅助进程被一起强制结束，服务会在重启后按原启动类型自行恢复，账本在下次开启压制时也会先尝试恢复
 
 ## 🔌 协议备忘（逆向自厂商软件）
 
@@ -202,6 +209,7 @@
 - **神舟超频**：NVAPI `nvapi_QueryInterface`：`NvAPI_Initialize(0x0150E828)`、`NvAPI_EnumPhysicalGPUs(0xE5AC921F)`、`NvAPI_GPU_GetPstates20(0x6FF81213)`、`NvAPI_GPU_SetPstates20(0x0F4DAE6B)`；结构 0x1cf8 字节、版本 0x31CF8；入参时钟域 `+0x1C`（0=核心 4=显存）与值 `+0x28`（kHz），出参核心偏移 `+0x28`、显存偏移 `+0x54`；写入需管理员（非管理员返回 -137）
 - **联想**：`root\WMI` → 查询 `LENOVO_GAMEZONE_DATA` 实例 → `GetSmartFanMode` / `SetSmartFanMode(Data)` / `IsSupportSmartFan`；`IWbemServices` vtable 索引务必对照 `wbemcli.idl`（`ExecQuery`=20、`ExecMethod`=24）
 - **Windows 电源模式**：`powrprof.dll!PowerSetActiveOverlayScheme(GUID)` 运行时解析；平衡 `00000000-0000-0000-0000-000000000000`、最佳性能 `ded574b5-45a0-4f42-8737-46345c09c238`、最佳能效 `961cc777-2547-4f9d-8174-7d86181b8a7a`（本程序未用）；可在 `HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\ActiveOverlayAcPowerScheme` 验证结果
+- **后台服务压制**：SCM `OpenSCManagerW(SC_MANAGER_CONNECT)` → `OpenServiceW(QUERY_STATUS|STOP/START)` → `ControlService(SERVICE_CONTROL_STOP)` / `StartServiceW`，只操作运行状态；提权辅助进程通过命名事件 `Local\LiteOSD_BoostStop` / `Local\LiteOSD_BoostReady` 与主进程同步，并等待主进程句柄感知异常退出；账本 `%LOCALAPPDATA%\LiteOSD\service_ledger.txt` 记录开机时间（分钟）与待恢复服务名，重启后自动失效
 - **输入法状态**：`GetKeyboardLayout(前台线程)` 判断是否中文布局（0804 / 0404 / 0C04 / 1004）；中文布局下取 `ImmGetDefaultIMEWnd(前台窗口)` 的句柄，发 `WM_IME_CONTROL` + `IMC_GETCONVERSIONMODE`，返回值的 `IME_CMODE_NATIVE (0x1)` 位为 1 即中文（独立探针实测：Sogou 中文 `0x401` / 英文 `0x0`）；切换事件来自键盘钩子（Shift 单按、Ctrl+Space、Win+Space）与 `SetWinEventHook(0x80..0x82, EVENT_OBJECT_IME_*)`
 
 ## 🧪 实测验证摘要
@@ -222,7 +230,8 @@
 | 中英文切换 | `Lang=1` 启动后 OSD 截图检查：英文 Office / Gaming / Turbo 文案完整无溢出；`Lang` 持久化读写正常；未设置 `Lang` 时按系统语言（本机 zh-CN → 中文）|
 | 输入法中英文 OSD | 本机 Sogou 实测 Shift 单按：中文 `0x401` ⇄ 英文 `0x0`，OSD 分别显示蓝色「中 / 中文」与灰色「英 / 英文」；English 界面显示 `EN / Input Method / English`，截图检查无溢出；连续 6 次切换每次均立即弹 OSD（采样窗口 + 缓存校准修复偶发需按两次）|
 | OSD 置顶层级 | 前台最大化窗口（Qoder，`(-8,-8,2568,1400)`）下触发 Caps Lock：实测 OSD 位于 z-order 置顶带（索引 12，前台窗口 35），不再被最大化窗口遮挡 |
-| 发布者/版本资源 | exe 嵌入 `VS_VERSIONINFO`：`CompanyName=wangyunfei`、`FileVersion=ProductVersion=1.8.5`；文件属性与任务管理器/Argus 启动项显示发布者 `wangyunfei`，控制面板发布者来自安装包 `AppPublisher=wangyunfei` |
+| 后台服务压制 | 实测开启：提权辅助进程暂停 `WSearch`（其余候选服务本机未运行），账本/状态文件正确；关闭、退出 `WM_CLOSE`、强杀主进程三种路径均在 ~0.5s 内恢复 `WSearch`、辅助进程退出、账本清除；中文/英文 OSD 截图无溢出 |
+| 发布者/版本资源 | exe 嵌入 `VS_VERSIONINFO`：`CompanyName=wangyunfei`、`FileVersion=ProductVersion=1.9.0`；文件属性与任务管理器/Argus 启动项显示发布者 `wangyunfei`，控制面板发布者来自安装包 `AppPublisher=wangyunfei` |
 
 ## 🔨 源码编译
 
@@ -272,6 +281,7 @@ iscc installer\LiteOSD.iss
 | v1.8.3 | 2026-12-19 | 修复 OSD 被最大化窗口遮挡：每次显示显式 `SetWindowPos(HWND_TOPMOST)` 重新进入置顶带 |
 | v1.8.4 | 2026-12-19 | 新增 `AGENTS.md` 开发规范与自检清单（硬性约束、协议要点、验收/还原、强制双远端发布流程）|
 | v1.8.5 | 2026-12-19 | 发布者改为 `wangyunfei`；exe 嵌入 `VS_VERSIONINFO`（公司名/描述/版本），修复任务管理器启动项发布者空白 |
+| v1.9.0 | 2026-12-20 | 新增「后台服务压制」手动开关：提权辅助进程暂停/恢复 `WSearch` 等 5 个可牺牲系统服务，账本落盘，关闭/退出/主进程异常退出自动恢复 |
 
 ## 🌐 仓库
 
@@ -290,4 +300,4 @@ iscc installer\LiteOSD.iss
 
 ---
 **Maintainer**: Robot
-**Last Updated**: 2026-12-19
+**Last Updated**: 2026-12-20

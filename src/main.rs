@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod autostart;
+mod boost;
 mod dgpu;
 mod ec;
 mod gp;
@@ -28,6 +29,7 @@ const WM_OSD_TOGGLE: u32 = WM_APP + 2;
 const WM_MODE_CHANGED: u32 = WM_APP + 3;
 const WM_LENOVO_CHANGED: u32 = WM_APP + 4;
 const WM_IME_CHECK: u32 = WM_APP + 5;
+const WM_BOOST_CHECK: u32 = WM_APP + 6;
 
 const TIMER_TRIM: usize = 2;
 const TIMER_IME: usize = 3;
@@ -37,6 +39,7 @@ const ID_EXIT: u32 = 2;
 const ID_ABOUT: u32 = 3;
 const ID_LANG_ZH: u32 = 4;
 const ID_LANG_EN: u32 = 5;
+const ID_BOOST: u32 = 6;
 const ID_MODE_OFFICE: u32 = 11;
 const ID_MODE_GAMING: u32 = 12;
 const ID_MODE_TURBO: u32 = 13;
@@ -63,6 +66,8 @@ static IME_BASE: AtomicU8 = AtomicU8::new(0);
 static IME_TICKS: AtomicU8 = AtomicU8::new(0);
 /// 本次 Shift 按下期间是否未按其他键（用于识别 Shift 单按切换中英文）
 static SHIFT_TAP: AtomicBool = AtomicBool::new(false);
+/// 服务压制是否开启（watcher 据此检查提权辅助进程存活）
+static BOOST_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 fn post_ime_check() {
     let hwnd = MAIN_HWND.load(Ordering::Relaxed) as HWND;
@@ -167,6 +172,34 @@ fn elevate_run(param: &str) -> Option<u32> {
     }
 }
 
+/// 以管理员身份启动自身（UAC 提升）但不等待，返回辅助进程句柄；用户取消返回 None。
+fn elevate_spawn(param: &str) -> Option<HANDLE> {
+    unsafe {
+        let exe = current_exe_path();
+        if exe.is_empty() {
+            return None;
+        }
+        let verb = wide("runas");
+        let file = wide(&exe);
+        let params = wide(param);
+        let mut sei: SHELLEXECUTEINFOW = core::mem::zeroed();
+        sei.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+        sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+        sei.lpVerb = verb.as_ptr();
+        sei.lpFile = file.as_ptr();
+        sei.lpParameters = params.as_ptr();
+        sei.nShow = SW_HIDE;
+        if ShellExecuteExW(&mut sei) == 0 {
+            return None;
+        }
+        if sei.hProcess.is_null() {
+            None
+        } else {
+            Some(sei.hProcess)
+        }
+    }
+}
+
 fn command_args() -> Vec<String> {
     unsafe {
         let p = GetCommandLineW();
@@ -194,6 +227,10 @@ fn try_elevated_mode() -> Option<i32> {
         if let Some(v) = arg.strip_prefix("--elev-oc=") {
             let on = v == "1";
             return Some(if nvapi::set_oc(on).is_ok() { 0 } else { 2 });
+        }
+        if let Some(v) = arg.strip_prefix(boost::HOST_ARG_PREFIX) {
+            let ppid = v.parse::<u32>().unwrap_or(0);
+            return Some(boost::run_host(ppid));
         }
     }
     None
@@ -228,6 +265,8 @@ pub struct App {
     oc_on: Cell<bool>,
     dgpu_on: Cell<bool>,
     fan_full: Cell<bool>,
+    boost_on: Cell<bool>,
+    boost_proc: Cell<HANDLE>,
 }
 
 impl App {
@@ -292,6 +331,53 @@ impl App {
             next = 1;
         }
         self.apply_lenovo_mode(next);
+    }
+
+    fn toggle_boost(&self) {
+        if self.boost_on.get() {
+            self.stop_boost(true);
+            return;
+        }
+        match boost::launch() {
+            boost::StartResult::Ok(h) => {
+                self.boost_proc.set(h);
+                self.boost_on.set(true);
+                BOOST_ACTIVE.store(true, Ordering::Relaxed);
+                self.osd.borrow_mut().show(Toast::Boost(true));
+            }
+            boost::StartResult::NeedAdmin => self.osd.borrow_mut().show(Toast::NeedAdmin),
+            boost::StartResult::Failed => self.osd.borrow_mut().show(Toast::OpFailed),
+        }
+    }
+
+    fn stop_boost(&self, notify: bool) {
+        if !self.boost_on.get() {
+            return;
+        }
+        let h = self.boost_proc.replace(null_mut());
+        let ok = boost::stop(h, 25000);
+        self.boost_on.set(false);
+        BOOST_ACTIVE.store(false, Ordering::Relaxed);
+        if notify {
+            self.osd
+                .borrow_mut()
+                .show(if ok { Toast::Boost(false) } else { Toast::OpFailed });
+        }
+    }
+
+    fn check_boost(&self) {
+        if !self.boost_on.get() {
+            return;
+        }
+        let h = self.boost_proc.get();
+        if h.is_null() || boost::alive(h) {
+            return;
+        }
+        boost::close(h);
+        self.boost_proc.set(null_mut());
+        self.boost_on.set(false);
+        BOOST_ACTIVE.store(false, Ordering::Relaxed);
+        self.osd.borrow_mut().show(Toast::OpFailed);
     }
 
     fn toggle_dgpu(&self) {
@@ -517,6 +603,12 @@ impl App {
                 let l = wide(&label);
                 AppendMenuW(menu, MF_POPUP | if self.lenovo { 0 } else { MF_GRAYED }, sub as usize, l.as_ptr());
             }
+            let boost_flags = MF_STRING | if self.boost_on.get() { MF_CHECKED } else { 0 };
+            let boost_label = wide(lang::t(
+                "后台服务压制\t需管理员",
+                "Suppress Services\tAdmin required",
+            ));
+            AppendMenuW(menu, boost_flags, ID_BOOST as usize, boost_label.as_ptr());
             AppendMenuW(menu, MF_SEPARATOR, 0, core::ptr::null());
 
             let flags = MF_STRING | if autostart::is_enabled() { MF_CHECKED } else { 0 };
@@ -581,6 +673,7 @@ impl App {
                 }
                 ID_LANG_ZH => self.set_language(false),
                 ID_LANG_EN => self.set_language(true),
+                ID_BOOST => self.toggle_boost(),
                 ID_EXIT => {
                     PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
                 }
@@ -685,16 +778,32 @@ unsafe extern "system" fn main_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             trim_working_set();
             0
         }
+        WM_BOOST_CHECK => {
+            app.check_boost();
+            0
+        }
         m if m == app.taskbar_created_msg => {
             app.tray_added.set(false);
             tray::add(app);
             0
         }
+        WM_QUERYENDSESSION => {
+            app.stop_boost(false);
+            1
+        }
+        WM_ENDSESSION => {
+            if wparam != 0 {
+                app.stop_boost(false);
+            }
+            0
+        }
         WM_CLOSE => {
+            app.stop_boost(false);
             DestroyWindow(hwnd);
             0
         }
         WM_DESTROY => {
+            app.stop_boost(false);
             tray::remove(app);
             PostQuitMessage(0);
             0
@@ -860,6 +969,9 @@ fn start_mode_watcher(hwnd: HWND, hasee: bool, lenovo: bool) {
                 IME_KNOWN.store(if zh { 2 } else { 1 }, Ordering::Relaxed);
             }
         }
+        if BOOST_ACTIVE.load(Ordering::Relaxed) {
+            unsafe { PostMessageW(main_hwnd as HWND, WM_BOOST_CHECK, 0, 0) };
+        }
     });
 }
 
@@ -953,6 +1065,8 @@ fn main() {
             oc_on: Cell::new(false),
             dgpu_on: Cell::new(false),
             fan_full: Cell::new(false),
+            boost_on: Cell::new(false),
+            boost_proc: Cell::new(null_mut()),
         }));
         let app_ptr = app as *const App as isize;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, app_ptr);
@@ -985,6 +1099,7 @@ fn main() {
             DispatchMessageW(&msg);
         }
 
+        app.stop_boost(false);
         MAIN_HWND.store(0, Ordering::Relaxed);
         if !hook.is_null() {
             UnhookWindowsHookEx(hook);

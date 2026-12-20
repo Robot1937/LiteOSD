@@ -20,11 +20,11 @@
 ## 2. 硬性约束（不可违反）
 
 1. **零第三方依赖**：`Cargo.toml` 不新增任何 crate。系统库能链接的（`user32/kernel32/gdi32/shell32/advapi32`）放 `src/win.rs` 手写声明；其余（`gdiplus.dll`、`powrprof.dll`、`imm32.dll`、`nvapi64.dll`）一律运行时 `LoadLibraryW` + `GetProcAddress` 动态解析。
-2. **极低占用**：空闲 CPU 接近 0 ms、工作集 < 0.5 MB。不得新增常驻轮询线程或高频定时器，优先事件驱动；OSD 隐藏、菜单关闭后必须 `trim_working_set()`。当前并发模型只有：UI 主线程 + 2s watcher 线程 + 一次性提权辅助进程。
+2. **极低占用**：空闲 CPU 接近 0 ms、工作集 < 0.5 MB。不得新增常驻轮询线程或高频定时器，优先事件驱动；OSD 隐藏、菜单关闭后必须 `trim_working_set()`。当前并发模型只有：UI 主线程 + 2s watcher 线程 + 一次性提权辅助进程（`--elev-dgpu` / `--elev-oc`）+ 后台服务压制开启期间存活的提权辅助进程（`--elev-boost-host`，关闭/退出/主进程结束时恢复服务并退出）。
 3. **禁止删除 `disable_ime()`**：`ImmDisableIME` / `ImmDisableTextFrameService` / `ImmAssociateContextEx` 用于防止搜狗等输入法因菜单置前台向本进程注入 ~35 MB。任何新增需要置前台的窗口也要解绑 IME 上下文。
 4. **禁止在本进程加载/调用 IME、TSF 探测输入法**（`ImmGetContext`、`ITfThreadMgr` 等会诱发注入）。只能用 `src/ime.rs` 的跨进程只读方案。
 5. **所有硬件/系统写入必须回读校验**：EC 模式/风扇、NVAPI 超频、UEFI 独显直连、联想 WMI 模式都要读回确认；失败要提示并保持/恢复原状（极客开启失败需回滚风扇与模式，超频关闭失败要回滚）。
-6. **权限边界**：独显直连、超频只能走提权辅助进程（`elevate_run` + `try_elevated_mode` + `--elev-dgpu` / `--elev-oc`），常驻进程保持普通权限；用户取消 UAC 弹 `Toast::NeedAdmin`。**提权后的进程看不到 `subst` 虚拟盘**，提权功能测试必须用真实路径或安装版。
+6. **权限边界**：独显直连、超频只能走提权辅助进程（`elevate_run` + `try_elevated_mode` + `--elev-dgpu` / `--elev-oc`），后台服务压制同样走提权辅助进程（`elevate_spawn` + `--elev-boost-host=<主进程PID>`，开启期间存活，关闭/退出/主进程结束时恢复服务并退出），只暂停/恢复服务运行状态、不改启动类型，必须落盘账本并在重启后失效，常驻进程保持普通权限；用户取消 UAC 弹 `Toast::NeedAdmin`。**提权后的进程看不到 `subst` 虚拟盘**，提权功能测试必须用真实路径或安装版。
 7. **神舟狂暴/极客不设电源适配器门控**（v1.4.1 起放开，靠 EC 回读判断是否被固件接受）；联想性能/极客仍按 LLT 规则要求接通电源（`≥3` 且 `!ac_connected()` → `Blocked` Toast）。
 8. **全部用户可见文案必须中英双语**：
    - 菜单/托盘提示用 `lang::t("中文", "English")`；
@@ -56,6 +56,7 @@ build.bat                         # 自动 subst X: 映射 ASCII 盘符后 cargo
 | 文件 | 职责 |
 | --- | --- |
 | `src/main.rs` | 入口、平台识别、托盘菜单、热键、键盘钩子、提权辅助、watcher、启动恢复、语言/IME 逻辑 |
+| `src/boost.rs` | 后台服务压制：提权辅助进程、服务暂停/恢复、账本落盘 |
 | `src/osd.rs` | 分层窗口 OSD：渲染、动画、Toast 样式（`Toast` 枚举 + `look()`）|
 | `src/win.rs` | 手写最小 Win32 FFI（类型/结构/常量/导入函数）|
 | `src/gp.rs` | GDI+ 扁平 API 运行时绑定 |
@@ -87,6 +88,8 @@ build.bat                         # 自动 subst X: 映射 ASCII 盘符后 cargo
 | `LastOc` | DWORD | 超频 0/1（重启自动恢复）|
 | `LastFanFull` | DWORD | 风扇全速 0/1（极客的一部分，重启恢复）|
 | `Lang` | DWORD | 仅用户手动选择语言时写入：0 中文 / 1 English；不存在表示跟随系统 |
+
+后台服务压制为手动运行时开关（不持久化，重启默认关闭）；其恢复账本与状态文件在 `%LOCALAPPDATA%\LiteOSD\service_ledger.txt`、`boost_status.txt`。
 
 - 启动恢复：神舟恢复 EC 模式 / OC / 风扇并联动电源模式；联想恢复模式（≥3 时仍需 AC）；恢复动作成功时同步 OSD 与电源模式；`Lang` 未设置不写回。
 - 外部变化：watcher 每 2s 读 EC/联想模式，变化 → 存设置 + `power::sync_*` + OSD。
@@ -125,11 +128,17 @@ build.bat                         # 自动 subst X: 映射 ASCII 盘符后 cargo
 - 防「按两次才显示」：`WM_IME_CHECK` 立即采样基准 `IME_BASE`，再用 `TIMER_IME` 70ms × 8 采样窗口比较 `IME_BASE` 与 `IME_KNOWN`；watcher 每 2s 静默校准 `IME_KNOWN`（采样窗口进行中跳过）。不要退回单次 80ms 查询 + 纯缓存判断。
 - OSD：中文蓝底「中」/「中文」，英文灰底「英」/「英文」；English 界面 `EN / Input Method / English`。
 
+### 后台服务压制（`src/boost.rs`）
+- 手动菜单开关，不跟随性能模式、不自动识别游戏；候选服务固定 5 个：`WSearch` / `WMPNetworkSvc` / `MapsBroker` / `DiagTrack` / `RetailDemo`（不含打印服务链）。
+- 主进程 `elevate_spawn` 提权启动 `--elev-boost-host=<主进程PID>`；通过命名事件 `Local\LiteOSD_BoostStop` / `Local\LiteOSD_BoostReady` 同步，辅助进程持有主进程句柄等待退出。
+- 只对当时 `SERVICE_RUNNING` 的服务发 `ControlService(STOP)`，先原子写账本再停；恢复时按逆序 `StartServiceW` 并轮询确认，失败保留账本供下次重试。
+- 账本记录开机时间（分钟）与待恢复服务名；重启后账本自动失效（服务按原启动类型自启）；关闭、退出、`WM_QUERYENDSESSION` / `WM_ENDSESSION`、主进程被强杀均由辅助进程恢复；退出程序前必须同步等待恢复完成。
+
 ### OSD / 菜单 / 托盘
 - 分层窗口：`WS_EX_LAYERED|TRANSPARENT|TOPMOST|TOOLWINDOW|NOACTIVATE`，不抢焦点、鼠标穿透；`UpdateLayeredWindow` + `SetTimer(15ms)` 动画；结束隐藏 + `KillTimer` + 裁剪工作集。
 - **置顶层级**：每次 `Osd::show()` 末尾必须 `SetWindowPos(hwnd, HWND_TOPMOST, 0,0,0,0, SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE)` 重新进入置顶带，否则最大化窗口会遮挡 OSD；不要删除这一步。
 - 新增 Toast：`Toast` 加变体 → `look()` 加双语分支 → 实机截图验证（中文 + 英文）。
-- 菜单顺序：神舟子菜单 / 联想子菜单 / 分隔 / 开机自启 / 显示语言子菜单（中文 | English）/ `关于 LiteOSD vX.Y.Z`（`env!("CARGO_PKG_VERSION")`）/ 分隔 / 退出；用 `TPM_RETURNCMD`，关闭后 `DestroyMenu` + `trim_working_set()`。
+- 菜单顺序：神舟子菜单 / 联想子菜单 / 后台服务压制（手动开关，需管理员）/ 分隔 / 开机自启 / 显示语言子菜单（中文 | English）/ `关于 LiteOSD vX.Y.Z`（`env!("CARGO_PKG_VERSION")`）/ 分隔 / 退出；用 `TPM_RETURNCMD`，关闭后 `DestroyMenu` + `trim_working_set()`。
 
 ---
 
@@ -183,6 +192,7 @@ build.bat                         # 自动 subst X: 映射 ASCII 盘符后 cargo
 11. 电源模式联动：狂暴/极客/联想性能/极客 → 最佳性能；办公/安静 → 平衡；游戏/均衡不动；外部切换/启动恢复同样联动
 12. 显示语言：删除 `Lang` 启动跟随系统（中文系统→中文，其余→English）；菜单切 English 弹 `Language / English` 并持久化；中文恢复
 13. 输入法中英文 OSD：Shift 单按 / Ctrl+Space / Win+Space 在中文/英文间切换，每次均立刻弹对应 OSD（连续多次不漏），中英文界面均不溢出
+14. 后台服务压制：菜单勾选后提权弹「服务压制 / 后台服务已暂停」，原本运行的候选服务变为 Stopped 且生成账本；取消勾选、退出程序、强杀主进程后服务自动恢复、辅助进程退出、账本删除；中英文 OSD 不溢出
 
 ---
 
@@ -231,6 +241,7 @@ build.bat                         # 自动 subst X: 映射 ASCII 盘符后 cargo
 - **GitHub 网络**：代理节点偶发切换导致 SSL EOF/超时，重试即可；推送/API 都需带 `https_proxy=http://127.0.0.1:7897`。
 - **Gitee 中文乱码**：不要用 curl 命令行直接传中文；用 Python `urllib` UTF-8。
 - **Gitee 仓库安全**：历史误删过 `LiteOSD`（已恢复）；只允许删除用户明确点名的旧仓库，不确定时先问。
+- **后台服务压制**：提权辅助进程必须持有主进程句柄，主进程被强杀时自动恢复；账本必须先落盘再停服务，记录开机时间防止重启后误启动已自启的服务；不要把打印服务（Spooler/PrintNotify）纳入，以免中断打印任务；强杀全部 `LiteOSD.exe`（如卸载/更新脚本）会同时杀掉辅助进程，依赖账本在下次开启时恢复。
 - **PowerShell 探针**：脚本变量 `$pid` 是只读保留变量，改用 `$procId`；WinForms 消息循环脚本在本环境可能无输出，需要交互式输入法测试时优先把前台切到真实输入框（如 Qoder 输入框）再注入按键。
 
 ---
@@ -241,6 +252,7 @@ build.bat                         # 自动 subst X: 映射 ASCII 盘符后 cargo
 - [ ] 所有新增/修改文案中英双语，中/英界面截图均不溢出
 - [ ] 相关文档已更新：`README.md`（功能/实测/里程碑/安装包名）、`docs/DEVELOPMENT.md`（协议/模块/验收项）、必要时本 `AGENTS.md`
 - [ ] `build.bat` 通过且无警告；版本号在 `Cargo.toml`、`installer/LiteOSD.iss`、README 三处一致
+- [ ] 后台服务压制开启/关闭/异常退出后服务均已恢复、账本已清理（无残留停止的服务）
 - [ ] 实机验证通过；测试后已还原所有硬件/系统/输入法状态并清理临时文件
 - [ ] 已提交、打带注释 tag、推送 GitHub + Gitee（main + tag 均成功）
 - [ ] 两端 Release 已创建并上传 `LiteOSD-Setup-X.Y.Z.exe`，已核对附件
