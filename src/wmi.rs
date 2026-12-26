@@ -31,6 +31,11 @@ const COINIT_MULTITHREADED: u32 = 0x0;
 const RPC_E_CHANGED_MODE: i32 = -2147417850;
 const VT_I4: u16 = 3;
 const VT_I2: u16 = 2;
+const VT_BOOL: u16 = 11;
+const VT_I1: u16 = 16;
+const VT_UI1: u16 = 17;
+const VT_INT: u16 = 22;
+const VT_UINT: u16 = 23;
 const VT_BSTR: u16 = 8;
 const VT_UI2: u16 = 18;
 const VT_UI4: u16 = 19;
@@ -74,6 +79,12 @@ impl VARIANT {
             VT_UI4 => Some(self.data[0] as u32 as i32),
             VT_I2 => Some(self.data[0] as u16 as i16 as i32),
             VT_UI2 => Some(self.data[0] as u16 as i32),
+            // WMI 部分模型用 VT_BOOL 返回支持标志（true = 0xFFFF），按整数 1 处理
+            VT_BOOL => Some(if (self.data[0] as u16) != 0 { 1 } else { 0 }),
+            VT_I1 => Some(self.data[0] as u8 as i8 as i32),
+            VT_UI1 => Some(self.data[0] as u8 as i32),
+            VT_INT => Some(self.data[0] as i32),
+            VT_UINT => Some(self.data[0] as u32 as i32),
             _ => None,
         }
     }
@@ -143,23 +154,15 @@ thread_local! {
 
 fn services() -> Option<*mut c_void> {
     let cached = SERVICES.with(|c| c.get());
-    if cached == -1 {
-        return None;
-    }
     if cached != 0 {
         return Some(cached as *mut c_void);
     }
+    // 首次失败不缓存（开机自启时 WMI 可能尚未就绪），下次调用可重试
     let svc = unsafe { connect_with("ROOT\\WMI") };
-    match svc {
-        Some(p) => {
-            SERVICES.with(|c| c.set(p as isize));
-            Some(p)
-        }
-        None => {
-            SERVICES.with(|c| c.set(-1));
-            None
-        }
+    if let Some(p) = svc {
+        SERVICES.with(|c| c.set(p as isize));
     }
+    svc
 }
 
 unsafe fn connect_with(namespace: &str) -> Option<*mut c_void> {
@@ -261,11 +264,13 @@ impl Drop for ObjectGuard {
 }
 
 /// 调用 WMI 方法。
-/// - `path`: 对象路径（实例或类）
+/// - `class_path`: 类路径（GetMethod 只支持类对象，不能传实例对象）
+/// - `path`: 实例路径（ExecMethod 目标）
 /// - `params`: 入参
 /// - `out_prop`: 可选，从出参对象读取的整型属性名
 unsafe fn invoke_method(
     svc: *mut c_void,
+    class_path: &str,
     path: &str,
     method: &str,
     params: &[Param],
@@ -274,11 +279,11 @@ unsafe fn invoke_method(
     let vt = *(svc as *const *const *const c_void);
     type GetObjectFn = unsafe extern "system" fn(*mut c_void, *mut u16, i32, *mut c_void, *mut *mut c_void, *mut *mut c_void) -> i32;
     let get_object: GetObjectFn = core::mem::transmute(*vt.add(SVC_GET_OBJECT));
-    let path_b = bstr(path);
+    let class_b = bstr(class_path);
     let mut cls: *mut c_void = null_mut();
-    let hr = get_object(svc, path_b, 0, null_mut(), &mut cls, null_mut());
+    let hr = get_object(svc, class_b, 0, null_mut(), &mut cls, null_mut());
+    SysFreeString(class_b);
     if hr < 0 || cls.is_null() {
-        SysFreeString(path_b);
         return None;
     }
     let cls = ObjectGuard(cls);
@@ -290,42 +295,45 @@ unsafe fn invoke_method(
     let mut in_sig: *mut c_void = null_mut();
     let mut out_sig: *mut c_void = null_mut();
     let hr = get_method(cls.0, method_b, 0, &mut in_sig, &mut out_sig);
-    if hr < 0 || in_sig.is_null() {
+    if hr < 0 {
         SysFreeString(method_b);
-        SysFreeString(path_b);
         release(out_sig);
         return None;
     }
     let in_sig = ObjectGuard(in_sig);
     let _out_sig = ObjectGuard(out_sig);
 
-    type SpawnFn = unsafe extern "system" fn(*mut c_void, i32, *mut *mut c_void) -> i32;
-    let ivt = *(in_sig.0 as *const *const *const c_void);
-    let spawn: SpawnFn = core::mem::transmute(*ivt.add(OBJ_SPAWN_INSTANCE));
     let mut in_params: *mut c_void = null_mut();
-    let hr = spawn(in_sig.0, 0, &mut in_params);
-    if hr < 0 || in_params.is_null() {
+    if !in_sig.0.is_null() {
+        type SpawnFn = unsafe extern "system" fn(*mut c_void, i32, *mut *mut c_void) -> i32;
+        let ivt = *(in_sig.0 as *const *const *const c_void);
+        let spawn: SpawnFn = core::mem::transmute(*ivt.add(OBJ_SPAWN_INSTANCE));
+        let hr = spawn(in_sig.0, 0, &mut in_params);
+        if hr < 0 || in_params.is_null() {
+            SysFreeString(method_b);
+            return None;
+        }
+        type PutFn = unsafe extern "system" fn(*mut c_void, *const u16, i32, *const VARIANT, i32) -> i32;
+        let pvt = *(in_params as *const *const *const c_void);
+        let put: PutFn = core::mem::transmute(*pvt.add(OBJ_PUT));
+        for param in params {
+            let Param::Int(name, v) = param;
+            let name_b = bstr(name);
+            let var = VARIANT::i4(*v);
+            let hr = put(in_params, name_b, 0, &var, 0);
+            SysFreeString(name_b);
+            if hr < 0 {
+                SysFreeString(method_b);
+                release(in_params);
+                return None;
+            }
+        }
+    } else if !params.is_empty() {
+        // 方法没有入参签名却需要传参，视为不可用
         SysFreeString(method_b);
-        SysFreeString(path_b);
         return None;
     }
     let in_params = ObjectGuard(in_params);
-
-    type PutFn = unsafe extern "system" fn(*mut c_void, *const u16, i32, *const VARIANT, i32) -> i32;
-    let pvt = *(in_params.0 as *const *const *const c_void);
-    let put: PutFn = core::mem::transmute(*pvt.add(OBJ_PUT));
-    for param in params {
-        let Param::Int(name, v) = param;
-        let name_b = bstr(name);
-        let var = VARIANT::i4(*v);
-        let hr = put(in_params.0, name_b, 0, &var, 0);
-        SysFreeString(name_b);
-        if hr < 0 {
-            SysFreeString(method_b);
-            SysFreeString(path_b);
-            return None;
-        }
-    }
 
     type ExecMethodFn = unsafe extern "system" fn(
         *mut c_void,
@@ -338,6 +346,7 @@ unsafe fn invoke_method(
         *mut *mut c_void,
     ) -> i32;
     let exec_method: ExecMethodFn = core::mem::transmute(*vt.add(SVC_EXEC_METHOD));
+    let path_b = bstr(path);
     let mut out_params: *mut c_void = null_mut();
     let hr = exec_method(svc, path_b, method_b, 0, null_mut(), in_params.0, &mut out_params, null_mut());
     SysFreeString(method_b);
@@ -377,20 +386,23 @@ fn gamezone_path() -> Option<(*mut c_void, String)> {
     Some((svc, path))
 }
 
+const GAMEZONE_CLASS: &str = "LENOVO_GAMEZONE_DATA";
+
 /// 联想是否支持 SmartFan（性能模式）控制；为真时同时返回当前模式值 1/2/3/4。
 pub fn lenovo_state() -> Option<(bool, Option<u8>)> {
     let (svc, path) = gamezone_path()?;
-    let supported = unsafe { invoke_method(svc, &path, "IsSupportSmartFan", &[], Some("Data")) }.unwrap_or(0) > 0;
-    let mode = unsafe { invoke_method(svc, &path, "GetSmartFanMode", &[], Some("Data")) }
+    let flag = unsafe { invoke_method(svc, GAMEZONE_CLASS, &path, "IsSupportSmartFan", &[], Some("Data")) }.unwrap_or(0) > 0;
+    let mode = unsafe { invoke_method(svc, GAMEZONE_CLASS, &path, "GetSmartFanMode", &[], Some("Data")) }
         .filter(|v| (1..=4).contains(v))
         .map(|v| v as u8);
-    Some((supported, mode))
+    // 某些机型 IsSupportSmartFan 不可用/返回 0，但 GetSmartFanMode 能读到合法档位，同样视为支持
+    Some((flag || mode.is_some(), mode))
 }
 
 /// 读取当前联想性能模式（1=安静 2=均衡 3=性能 4=自定义）。
 pub fn lenovo_get_mode() -> Option<u8> {
     let (svc, path) = gamezone_path()?;
-    unsafe { invoke_method(svc, &path, "GetSmartFanMode", &[], Some("Data")) }
+    unsafe { invoke_method(svc, GAMEZONE_CLASS, &path, "GetSmartFanMode", &[], Some("Data")) }
         .filter(|v| (1..=4).contains(v))
         .map(|v| v as u8)
 }
@@ -400,5 +412,5 @@ pub fn lenovo_set_mode(mode: u8) -> bool {
     let Some((svc, path)) = gamezone_path() else {
         return false;
     };
-    unsafe { invoke_method(svc, &path, "SetSmartFanMode", &[Param::Int("Data", mode as i32)], None) }.is_some()
+    unsafe { invoke_method(svc, GAMEZONE_CLASS, &path, "SetSmartFanMode", &[Param::Int("Data", mode as i32)], None) }.is_some()
 }

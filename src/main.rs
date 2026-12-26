@@ -68,6 +68,8 @@ static IME_TICKS: AtomicU8 = AtomicU8::new(0);
 static SHIFT_TAP: AtomicBool = AtomicBool::new(false);
 /// 服务压制是否开启（watcher 据此检查提权辅助进程存活）
 static BOOST_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// 联想平台是否已识别（支持启动后延迟识别，watcher 据此轮询联想模式）
+static LENOVO_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 fn post_ime_check() {
     let hwnd = MAIN_HWND.load(Ordering::Relaxed) as HWND;
@@ -261,7 +263,7 @@ pub struct App {
     hotkey_ok: Cell<bool>,
     taskbar_created_msg: u32,
     hasee: bool,
-    lenovo: bool,
+    lenovo: Cell<bool>,
     oc_on: Cell<bool>,
     dgpu_on: Cell<bool>,
     fan_full: Cell<bool>,
@@ -560,6 +562,18 @@ impl App {
     }
 
     fn show_menu(&self) {
+        // 启动时 WMI 未就绪导致的漏识别：打开菜单时再尝试一次
+        if !self.hasee && !self.lenovo.get() {
+            if let Some((supported, mode)) = wmi::lenovo_state() {
+                if supported {
+                    self.lenovo.set(true);
+                    LENOVO_ACTIVE.store(true, Ordering::Relaxed);
+                    if let Some(m) = mode {
+                        KNOWN_LENOVO.store(m, Ordering::Relaxed);
+                    }
+                }
+            }
+        }
         unsafe {
             let menu = CreatePopupMenu();
             if menu.is_null() {
@@ -587,13 +601,13 @@ impl App {
             // 联想电脑性能模式（独立顶级子菜单）
             {
                 let sub = CreatePopupMenu();
-                if self.lenovo {
+                if self.lenovo.get() {
                     self.build_lenovo_menu(sub);
                 } else {
                     let na = wide(lang::t("未检测到联想硬件", "No Lenovo hardware detected"));
                     AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, na.as_ptr());
                 }
-                let hint = self.lenovo && self.hotkey_ok.get();
+                let hint = self.lenovo.get() && self.hotkey_ok.get();
                 let base = lang::t("联想电脑性能模式", "Lenovo Performance Mode");
                 let label = if hint {
                     format!("{}{}", base, lang::t("\tCtrl+Alt+Q 循环切换", "\tCtrl+Alt+Q to cycle"))
@@ -601,7 +615,7 @@ impl App {
                     base.to_string()
                 };
                 let l = wide(&label);
-                AppendMenuW(menu, MF_POPUP | if self.lenovo { 0 } else { MF_GRAYED }, sub as usize, l.as_ptr());
+                AppendMenuW(menu, MF_POPUP | if self.lenovo.get() { 0 } else { MF_GRAYED }, sub as usize, l.as_ptr());
             }
             let boost_flags = MF_STRING | if self.boost_on.get() { MF_CHECKED } else { 0 };
             let boost_label = wide(lang::t(
@@ -709,7 +723,7 @@ unsafe extern "system" fn main_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             if wparam as i32 == HOTKEY_CYCLE {
                 if app.hasee {
                     app.cycle_mode();
-                } else if app.lenovo {
+                } else if app.lenovo.get() {
                     app.cycle_lenovo_mode();
                 }
             }
@@ -933,13 +947,13 @@ fn restore_on_startup(app: &App) {
         app.fan_full.set(fan_now);
         restore_last_mode(app);
     }
-    if app.lenovo {
+    if app.lenovo.get() {
         restore_last_lenovo_mode(app);
     }
 }
 
 /// 低频轮询硬件中的当前模式，外部变化（硬件按键 / 厂商软件 / 电源插拔）时补一条 OSD。
-fn start_mode_watcher(hwnd: HWND, hasee: bool, lenovo: bool) {
+fn start_mode_watcher(hwnd: HWND, hasee: bool) {
     let main_hwnd = hwnd as isize;
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(POLL_MS));
@@ -953,7 +967,7 @@ fn start_mode_watcher(hwnd: HWND, hasee: bool, lenovo: bool) {
                 }
             }
         }
-        if lenovo {
+        if LENOVO_ACTIVE.load(Ordering::Relaxed) {
             if let Some(mode) = wmi::lenovo_get_mode() {
                 if mode != KNOWN_LENOVO.load(Ordering::Relaxed) {
                     KNOWN_LENOVO.store(mode, Ordering::Relaxed);
@@ -1007,16 +1021,24 @@ fn main() {
         let mut lenovo = false;
         let mut lenovo_initial: Option<u8> = None;
         if !hasee {
-            if let Some((supported, mode)) = wmi::lenovo_state() {
-                if supported && mode.is_some() {
-                    lenovo = true;
-                    lenovo_initial = mode;
+            // 开机自启时 WMI 提供程序可能尚未就绪，失败短暂重试；仍失败则在打开菜单时再懒检测
+            for attempt in 0..3 {
+                if let Some((supported, mode)) = wmi::lenovo_state() {
+                    if supported {
+                        lenovo = true;
+                        lenovo_initial = mode;
+                        break;
+                    }
+                }
+                if attempt < 2 {
+                    std::thread::sleep(Duration::from_millis(250));
                 }
             }
         }
         if lenovo {
             KNOWN_LENOVO.store(lenovo_initial.unwrap_or(0), Ordering::Relaxed);
         }
+        LENOVO_ACTIVE.store(lenovo, Ordering::Relaxed);
 
         let cls = wide("LiteOsdMain");
         let wc = WNDCLASSEXW {
@@ -1061,7 +1083,7 @@ fn main() {
             hotkey_ok: Cell::new(false),
             taskbar_created_msg: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
             hasee,
-            lenovo,
+            lenovo: Cell::new(lenovo),
             oc_on: Cell::new(false),
             dgpu_on: Cell::new(false),
             fan_full: Cell::new(false),
@@ -1089,7 +1111,7 @@ fn main() {
         );
         let hotkey_ok = RegisterHotKey(hwnd, HOTKEY_CYCLE, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, VK_Q) != 0;
         app.hotkey_ok.set(hotkey_ok);
-        start_mode_watcher(hwnd, hasee, lenovo);
+        start_mode_watcher(hwnd, hasee);
         // 启动初始化完成后延迟裁剪一次工作集
         SetTimer(hwnd, TIMER_TRIM, 1000, None);
 

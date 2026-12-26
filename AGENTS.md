@@ -114,6 +114,7 @@ build.bat                         # 自动 subst X: 映射 ASCII 盘符后 cargo
 ### 联想 WMI（`src/wmi.rs`）
 - `root\WMI` 查询 `LENOVO_GAMEZONE_DATA`；`GetSmartFanMode` / `SetSmartFanMode(Data)`（VT_I4）/ `IsSupportSmartFan`。
 - vtable 索引按 `wbemcli.idl`：`IWbemServices` ExecQuery=20、ExecMethod=24（GetObject=6）；`IWbemClassObject` Get=4 / Put=5 / SpawnInstance=15 / GetMethod=19；`IEnumWbemClassObject::Next=4`。
+- `IWbemClassObject::GetMethod` 只能对类对象调用（实例对象不支持，会直接失败）；无入参方法 `ppInSignature` 可为 NULL，此时 `ExecMethod` 的入参传 NULL；`Data` 可能为 `VT_BOOL`/`VT_I4` 等，需兼容。支持判定不能只看 `IsSupportSmartFan`，`GetSmartFanMode` 读到 1..4 同样视为支持；启动时 WMI 可能未就绪，需重试并允许打开菜单时懒识别。
 - 安静→性能过渡规避：当前为 1 且目标 3 时先写 2 等 500ms 再写 3；写入后最多 3×120ms 回读校验。
 
 ### Windows 电源模式联动（`src/power.rs`）

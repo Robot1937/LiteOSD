@@ -13,7 +13,7 @@
   - 联想电脑（WMI `LENOVO_GAMEZONE_DATA`）：安静 / 均衡 / 性能 / 极客
 - 不依赖任何第三方 crate（`Cargo.lock` 无外部包），不用装运行库，开机自启常驻托盘
 
-> **当前进度**：v1.9.2 ✅ | 神舟侧 6 项功能 + 后台服务压制全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB | 附 [开发手册](docs/DEVELOPMENT.md) 与 [AGENTS.md](AGENTS.md)
+> **当前进度**：v1.9.3 ✅ | 神舟侧 6 项功能 + 后台服务压制全量实测通过 | 联想侧 WMI 链路已自检通过（缺真机）| 空闲 CPU 0 ms、工作集 < 0.5 MB | 单文件 exe ~570 KB | 附 [开发手册](docs/DEVELOPMENT.md) 与 [AGENTS.md](AGENTS.md)
 
 ## ✨ 核心功能
 
@@ -168,7 +168,7 @@
 | GitHub Releases | https://github.com/Robot1937/LiteOSD/releases |
 | Gitee Releases | https://gitee.com/robot1937/LiteOSD/releases |
 
-下载 `LiteOSD-Setup-1.9.2.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
+下载 `LiteOSD-Setup-1.9.3.exe` 双击安装：中文向导 → 可选「开机自动启动」→ 安装到 `C:\Program Files\LiteOSD` → 启动后常驻托盘（托盘图标为蓝底白色 A；Win11 默认折叠在任务栏 `^` 溢出面板里，可拖到任务栏常显）。卸载时自动移除自启项并结束进程。
 
 ## 🎮 使用说明
 
@@ -207,7 +207,7 @@
 - **神舟 EC**（驱动 `ioportdrv` / `\\.\ReadAndWritePort`）：IOCTL `0x9C402004` 读端口、`0x9C402008` 写端口；序列 `Write(108,222)` → `Write(104,cmd)` → 读 `104`；cmd 17=查模式(1/2/3)，cmd 5=查供电(3=已接电源，v1.4.1 起不再作为门控)，cmd=目标值=切模式；cmd 16=查风扇全速(1=开 2=关)，cmd 14/15=开/关风扇全速（各连发两次）；跨进程互斥体 `Global\IO_Mutex`
 - **神舟独显直连**：`GetFirmwareEnvironmentVariableW("SaSetup", "{72C5E28C-7783-43A1-8767-FAD73FCCAFA4}", buf, 3000)` —— **Unicode 版 lpGuid 是 GUID 字符串而非二进制指针**；变量约 1400 字节，改 `[0xB1]`/`[0xB7]` 后 `SetFirmwareEnvironmentVariableW` 写回；需 `SeSystemEnvironmentPrivilege` + 管理员
 - **神舟超频**：NVAPI `nvapi_QueryInterface`：`NvAPI_Initialize(0x0150E828)`、`NvAPI_EnumPhysicalGPUs(0xE5AC921F)`、`NvAPI_GPU_GetPstates20(0x6FF81213)`、`NvAPI_GPU_SetPstates20(0x0F4DAE6B)`；结构 0x1cf8 字节、版本 0x31CF8；入参时钟域 `+0x1C`（0=核心 4=显存）与值 `+0x28`（kHz），出参核心偏移 `+0x28`、显存偏移 `+0x54`；写入需管理员（非管理员返回 -137）
-- **联想**：`root\WMI` → 查询 `LENOVO_GAMEZONE_DATA` 实例 → `GetSmartFanMode` / `SetSmartFanMode(Data)` / `IsSupportSmartFan`；`IWbemServices` vtable 索引务必对照 `wbemcli.idl`（`ExecQuery`=20、`ExecMethod`=24）
+- **联想**：`root\WMI` → 查询 `LENOVO_GAMEZONE_DATA` 实例 → `GetSmartFanMode` / `SetSmartFanMode(Data)` / `IsSupportSmartFan`；`IWbemServices` vtable 索引务必对照 `wbemcli.idl`（`ExecQuery`=20、`ExecMethod`=24）。`GetMethod` 只能对类对象调用（传实例对象会失败），无入参方法 `ppInSignature` 可为 NULL（`ExecMethod` 入参传 NULL）；部分机型 `IsSupportSmartFan` 返回 `VT_BOOL` 或调用失败，只要 `GetSmartFanMode` 能读到 1..4 也判定为支持
 - **Windows 电源模式**：`powrprof.dll!PowerSetActiveOverlayScheme(GUID)` 运行时解析；平衡 `00000000-0000-0000-0000-000000000000`、最佳性能 `ded574b5-45a0-4f42-8737-46345c09c238`、最佳能效 `961cc777-2547-4f9d-8174-7d86181b8a7a`（本程序未用）；可在 `HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\ActiveOverlayAcPowerScheme` 验证结果
 - **后台服务压制**：SCM `OpenSCManagerW(SC_MANAGER_CONNECT)` → `OpenServiceW(QUERY_STATUS|STOP/START)` → `ControlService(SERVICE_CONTROL_STOP)` / `StartServiceW`，只操作运行状态；提权辅助进程通过命名事件 `Local\LiteOSD_BoostStop` / `Local\LiteOSD_BoostReady` 与主进程同步，并等待主进程句柄感知异常退出；账本 `%LOCALAPPDATA%\LiteOSD\service_ledger.txt` 记录系统启动时间（分钟）与待恢复服务名，重启后自动失效；账本丢失/损坏时辅助进程回退到内存中的已暂停服务列表
 - **输入法状态**：`GetKeyboardLayout(前台线程)` 判断是否中文布局（0804 / 0404 / 0C04 / 1004）；中文布局下取 `ImmGetDefaultIMEWnd(前台窗口)` 的句柄，发 `WM_IME_CONTROL` + `IMC_GETCONVERSIONMODE`，返回值的 `IME_CMODE_NATIVE (0x1)` 位为 1 即中文（独立探针实测：Sogou 中文 `0x401` / 英文 `0x0`）；切换事件来自键盘钩子（Shift 单按、Ctrl+Space、Win+Space）与 `SetWinEventHook(0x80..0x82, EVENT_OBJECT_IME_*)`
@@ -225,13 +225,13 @@
 | 超频模式 | 开关后原版 `NvGetOC()` 100000→0→100000；`LastOc` 同步；启动自动恢复验证通过；已还原 |
 | 极客模式 | 开启后 EC `MODE=3 FAN=1` + `NvGetOC=100000`，紫色 OSD；模拟重启后三项自动恢复；关闭后 `FAN=2 / NvGetOC=0`；已还原 |
 | 托盘菜单 | 两个独立顶级子菜单；选中项勾选与硬件一致；点击外部正常关闭；菜单关闭后工作集 420 KB、无输入法注入 |
-| 联想 WMI 链路 | 本机正确判定为非联想；同代码路径调用 `StdRegProv.GetStringValue` 返回 0，证明连接/查询/带参 ExecMethod/出参读取全通 |
+| 联想 WMI 链路 | 本机正确判定为非联想；同代码路径调用 `StdRegProv.GetStringValue` 返回 0；v1.9.3 修复 `GetMethod` 必须传类对象（实例对象不支持）、无入参方法 `ppInSignature` 可为 NULL、支持 `VT_BOOL`，并用 `Win32_Process.GetOwner` 无入参方法自检返回 0（类对象取签名 + 实例 ExecMethod + 空签名路径全通；仍缺联想真机复测）|
 | Windows 电源模式联动 | `Ctrl+Alt+Q` 3→1→2→3：切到办公后 `ActiveOverlayAcPowerScheme` 变为平衡 GUID，切游戏保持不变，切回狂暴变回最佳性能 GUID（`rc=0`）|
 | 中英文切换 | `Lang=1` 启动后 OSD 截图检查：英文 Office / Gaming / Turbo 文案完整无溢出；`Lang` 持久化读写正常；未设置 `Lang` 时按系统语言（本机 zh-CN → 中文）|
 | 输入法中英文 OSD | 本机 Sogou 实测 Shift 单按：中文 `0x401` ⇄ 英文 `0x0`，OSD 分别显示蓝色「中 / 中文」与灰色「英 / 英文」；English 界面显示 `EN / Input Method / English`，截图检查无溢出；连续 6 次切换每次均立即弹 OSD（采样窗口 + 缓存校准修复偶发需按两次）|
 | OSD 置顶层级 | 前台最大化窗口（Qoder，`(-8,-8,2568,1400)`）下触发 Caps Lock：实测 OSD 位于 z-order 置顶带（索引 12，前台窗口 35），不再被最大化窗口遮挡 |
 | 后台服务压制 | 实测开启：提权辅助进程暂停 `WSearch`（其余候选服务本机未运行），账本/状态文件正确；关闭、退出 `WM_CLOSE`、强杀主进程三种路径均在 ~0.5s 内恢复 `WSearch`、辅助进程退出、账本清除；中文/英文 OSD 截图无溢出；开启/关闭资源占用对照见下方专项实测 |
-| 发布者/版本资源 | exe 嵌入 `VS_VERSIONINFO`：`CompanyName=wangyunfei`、`FileVersion=ProductVersion=1.9.2`；文件属性与任务管理器/Argus 启动项显示发布者 `wangyunfei`，控制面板发布者来自安装包 `AppPublisher=wangyunfei` |
+| 发布者/版本资源 | exe 嵌入 `VS_VERSIONINFO`：`CompanyName=wangyunfei`、`FileVersion=ProductVersion=1.9.3`；文件属性与任务管理器/Argus 启动项显示发布者 `wangyunfei`，控制面板发布者来自安装包 `AppPublisher=wangyunfei` |
 
 ### 后台服务压制开启 / 关闭对照实测（v1.9.1 安装版，本机 Windows 11）
 
@@ -305,6 +305,7 @@ iscc installer\LiteOSD.iss
 | v1.9.0 | 2026-12-20 | 新增「后台服务压制」手动开关：提权辅助进程暂停/恢复 `WSearch` 等 5 个可牺牲系统服务，账本落盘，关闭/退出/主进程异常退出自动恢复 |
 | v1.9.1 | 2026-12-20 | 加固后台服务压制恢复：账本丢失/损坏时回退到辅助进程内存中的服务列表；开机标识改用系统启动时间，避免时钟校准误判 |
 | v1.9.2 | 2026-12-20 | 补充「后台服务压制开启 / 关闭对照实测」报告到 README |
+| v1.9.3 | 2026-12-26 | 修复联想性能模式菜单在部分联想机型上置灰：WMI `GetMethod` 改用类对象、兼容无入参方法空签名与 `VT_BOOL`，并增加启动重试与打开菜单时懒识别 |
 
 ## 🌐 仓库
 
