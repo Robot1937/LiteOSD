@@ -2,6 +2,8 @@
 setlocal
 set "ROOT=%~dp0"
 set "PATH=%USERPROFILE%\.cargo\bin;%PATH%"
+rem Rust 1.101+ windows-gnu may link host MinGW UCRT (api-ms-win-crt-private); force self-contained msvcrt
+set "RUSTFLAGS=-C link-self-contained=yes"
 
 where cargo >nul 2>nul
 if errorlevel 1 (

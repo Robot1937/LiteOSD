@@ -114,7 +114,8 @@ registry = "sparse+https://rsproxy.cn/index/"
 | `src/ec.rs` | 神舟 EC 端口驱动访问：性能模式 + 风扇全速 | `get_mode()`、`set_mode()`、`get_fan_full()`、`set_fan_full()` |
 | `src/dgpu.rs` | 神舟独显直连：UEFI `SaSetup` 读写、显示适配器状态推断 | `apply()`（提权进程内）、`state_display()` |
 | `src/nvapi.rs` | 神舟超频：NVAPI `Get/SetPstates20` | `oc_state()`、`set_oc()`、`is_on()` |
-| `src/wmi.rs` | 联想性能模式：极简 WMI COM 客户端（手写 vtable）| `lenovo_state()`、`lenovo_get_mode()`、`lenovo_set_mode()` |
+| `src/wmi.rs` | 联想拯救者性能模式：极简 WMI COM 客户端（手写 vtable）| `lenovo_state()`、`lenovo_get_mode()`、`lenovo_set_mode()` |
+| `src/its.rs` | 联想 ITS 调度服务模式（ThinkBook / IdeaPad 等）：读 `LenovoProcessManagement` 寄存器、提权发送服务控制码并回读校验 | `available()`、`get_mode()`、`apply(mode)`（仅提权进程）|
 | `src/power.rs` | Windows 电源模式（overlay）联动：`powrprof.dll` 动态解析 | `sync_hasee(mode)`、`sync_lenovo(mode)` |
 | `src/lang.rs` | 界面语言（中文 / English）全局原子标志；默认跟随系统 UI 语言 | `is_en()`、`set_en()`、`t(zh, en)`、`default_en()` |
 | `src/ime.rs` | 输入法中英文状态探测（IMM32，只读前台窗口）| `query_chinese()` |
@@ -129,10 +130,10 @@ registry = "sparse+https://rsproxy.cn/index/"
 
 ```text
 main()
- ├─ try_elevated_mode()          # 含 --elev-dgpu= / --elev-oc= / --elev-boost-host= 参数 → 执行敏感写入/服务压制宿主后 exit(code)
+ ├─ try_elevated_mode()          # 含 --elev-dgpu= / --elev-oc= / --elev-its= / --elev-boost-host= 参数 → 执行敏感写入/服务压制宿主后 exit(code)
  ├─ 单实例互斥 Local\LiteOSD_SingleInstance
  ├─ gp::startup()                # GDI+
- ├─ 平台识别: ec::get_mode() 成功 → 神舟；否则 wmi::lenovo_state() → 联想
+ ├─ 平台识别: ec::get_mode() 成功 → 神舟；否则 wmi::lenovo_state() → 联想拯救者；否则 its::available() → 联想 ITS
  ├─ 创建隐藏主窗口(LiteOsdMain) + OSD 分层窗口(LiteOsdPanel)
  ├─ tray::add() → disable_ime() → restore_on_startup()   # 菜单需要置前台，必须先禁 IME/TSF
  ├─ SetWindowsHookEx(WH_KEYBOARD_LL) + RegisterHotKey(Ctrl+Alt+Q)
@@ -151,14 +152,14 @@ main()
 
 ② 菜单操作：
    右键托盘 → WM_TRAY → show_menu()（TrackPopupMenu + TPM_RETURNCMD 返回 ID）
-   ──▶ match ID：ec::set_mode / elevate_run("--elev-…") / wmi::lenovo_set_mode
-   ──▶ 成功后 power::sync_hasee / sync_lenovo 联动 Windows 电源模式（overlay）
+   ──▶ match ID：ec::set_mode / elevate_run("--elev-…") / wmi::lenovo_set_mode（ITS 后端走 elevate_run("--elev-its=档位")）
+   ──▶ 成功后 power::sync_hasee / sync_lenovo 联动 Windows 电源模式（overlay；ITS 后端由调度服务原生联动，不覆盖）
    ──▶ osd.show(Toast::…) 反馈；改状态时同步 settings::save_*
 
 ③ 外部变化（硬件按键 / 厂商软件 / 插拔电）：
-   watcher 线程每 2s 读 ec::get_mode() / wmi::lenovo_get_mode()
-   ──▶ 与 KNOWN_MODE / KNOWN_LENOVO 比较，变了 → 存设置 + power::sync_* + PostMessage(WM_MODE_CHANGED / WM_LENOVO_CHANGED)
-   ──▶ main_wndproc → osd.show(Toast::Mode / LenovoMode)
+   watcher 线程每 2s 读 ec::get_mode() / lenovo_get_mode(its)（ITS 后端读注册表）
+   ──▶ 与 KNOWN_MODE / KNOWN_LENOVO 比较，变了 → 存设置 + power::sync_*（ITS 跳过）+ PostMessage(WM_MODE_CHANGED / WM_LENOVO_CHANGED)
+   ──▶ main_wndproc → osd.show(Toast::Mode / LenovoMode / LenovoSmart)
 
 ⑤ 后台服务压制（手动菜单开关）：
    菜单勾选「后台服务压制」→ boost::launch()
@@ -200,6 +201,7 @@ main()
 - **UEFI（`dgpu.rs`）**：`GetFirmwareEnvironmentVariableW` 的 Unicode 版 **`lpGuid` 是 GUID 字符串指针**（`"{72C5E28C-7783-43A1-8767-FAD73FCCAFA4}"`），传二进制 GUID 会返回 87；变量约 1400 字节，读取时缓冲不够会自动扩大；需先启用 `SeSystemEnvironmentPrivilege` 且在管理员进程里。
 - **NVAPI（`nvapi.rs`）**：函数靠 `nvapi_QueryInterface(id)` 取；`GetPstates20` 普通权限可读（`+0x28` 核心偏移、`+0x54` 显存偏移），`SetPstates20` 非管理员返回 `-137`；入参结构 0x1cf8 字节、版本 `0x31CF8`、时钟域 `+0x1C`（0=核心 4=显存）、值 `+0x28`（kHz）。**状态校验一律用 GetPstates20 回读**。
 - **WMI（`wmi.rs`）**：`IWbemServices` 的 vtable 索引不是直觉顺序——`ExecQuery=20`、`ExecMethod=24`（`GetObject=6`）；`IWbemClassObject`：`Get=4 / Put=5 / SpawnInstance=15 / GetMethod=19`；`IEnumWbemClassObject::Next=4`。改动前对照 wbemcli.idl。`SetSmartFanMode` 的入参是 `Param::Int("Data", mode)`（VT_I4）。 注意 `GetMethod` 只能在类对象上调用（不能传实例对象），无入参方法 `ppInSignature` 可能为 NULL（`ExecMethod` 传 NULL）；`Data` 返回值需兼容 `VT_BOOL` 等类型。`lenovo_state()` 在 `IsSupportSmartFan` 不可用/返回 0 时，以 `GetSmartFanMode` 读到 1..4 也判定支持；启动识别失败会在打开菜单时重试。
+- **联想 ITS（`its.rs`）**：ThinkBook / IdeaPad 等非拯救者机型上 `SELECT * FROM LENOVO_GAMEZONE_DATA` 返回 `0x8004100C`（连管理员运行的 LLT 也查不到）。改读 `HKLM\SYSTEM\CurrentControlSet\Services\LenovoProcessManagement\Performance\PowerSlider`：`Version ≥ 8192` 且 `ITS_FN_Capability` 存在、服务 `LenovoProcessManagement` 运行中即视为支持；`ITS_FN_Capability & 0x10` 时读 `ITS_CurrentSettingV`，否则读 `ITS_CurrentSetting`；值 0=智能(自动) 1=安静 3=性能 4=极客（映射到内部档位 2/1/3/4）。写入需管理员：`OpenServiceW(name, SERVICE_USER_DEFINED_CONTROL=0x0100)` + `ControlService`，控制码 163/164/165/172，之后每 200ms 轮询寄存器最多 3 秒回读，失败回滚原档位；走 `--elev-its=<档位>` 提权辅助进程。**注意 `0x0040` 是 `SERVICE_PAUSE_CONTINUE`，用它会直接失败**。调度服务自带 Windows 电源 overlay 双向联动（安静→最佳能效 `961cc777…`、性能/极客→最佳性能 `ded574b5…`、智能→平衡全 0），ITS 后端不要调用 `power::sync_lenovo`，否则会把模式反向拉回智能。
 - **IME 注入**：只要对隐藏主窗口调用 `SetForegroundWindow` 或弹菜单，输入法（实测搜狗）就会往进程注入 ~35 MB DLL。`disable_ime()` 在启动时已禁用本进程 IME/TSF 并解绑窗口上下文，**不要删**；如果新增需要置前台的窗口，记得一并 `ImmAssociateContextEx(hwnd, null, 0)`。
 - **Windows 电源模式（`power.rs`）**：`powrprof.dll` 的 `PowerSetActiveOverlayScheme(GUID)` 按值传 16 字节 GUID（Rust `extern "system"` 与 MS x64 ABI 一致），成功返回 0；平衡 `00000000-0000-0000-0000-000000000000`、最佳性能 `ded574b5-45a0-4f42-8737-46345c09c238`。函数缺失（旧系统）时静默跳过，不要弹窗打扰。验证方法：查注册表 `HKLM\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\ActiveOverlayAcPowerScheme`。
 - **后台服务压制（`boost.rs`）**：仅暂停/恢复运行状态（不改启动类型，不改配置），只处理 `WSearch` / `WMPNetworkSvc` / `MapsBroker` / `DiagTrack` / `RetailDemo` 且仅限当时为 `SERVICE_RUNNING` 的项；停止前先原子写账本（含系统启动时间，分钟级），恢复按逆序 `StartServiceW` 并轮询确认，失败保留账本；账本丢失/损坏时回退到辅助进程内存中的服务列表。辅助进程必须持有主进程句柄，主进程崩溃/强杀后自动恢复；`WM_CLOSE` / `WM_QUERYENDSESSION` / `WM_ENDSESSION` 需先同步收尾。
@@ -269,6 +271,7 @@ main()
 | 12 | 中英文切换 | 删除 `HKCU\Software\LiteOSD\Lang` 后启动：跟随系统显示语言（中文系统→中文，其他语言→English）；菜单选 English：OSD 弹 `Language / English`，菜单/托盘提示全英文，写入 `Lang=1` 重启保持；切回「中文」恢复 |
 | 13 | 输入法中英文 OSD | 在任意输入框按 Shift 单按 / Ctrl+Space / Win+Space：中文 → 蓝色「中 / 中文」，英文 → 灰色「英 / 英文」；不输入文字、不抢焦点；English 界面显示 `EN / Input Method / English` |
 | 14 | 后台服务压制 | 勾选「后台服务压制」：提权后 OSD 显示「服务压制 / 后台服务已暂停」，原本运行的候选服务停止、账本生成；取消勾选 / 退出 / 强杀主进程后服务恢复、辅助进程退出、账本删除；中英文 OSD 不溢出 |
+| 15 | 联想 ITS 机型（ThinkBook / IdeaPad 等）| 托盘菜单「联想电脑性能模式」可用，子菜单为 安静 / 智能 / 性能 / 极客（中英均不溢出）；`Ctrl+Alt+Q` 智能→性能→安静→智能，`ITS_CurrentSettingV` 回读 0→3→1→0 且 `LastLenovoMode` 同步；`--elev-its=3/1/4` 退出码 0 并回读一致；OSD 中文「智能模式」/ 英文 `Smart Mode` 截图不溢出；Windows 电源 overlay 随模式原生变化（性能→最佳性能、安静→最佳能效、智能→平衡）；测试后还原智能模式与平衡电源模式 |
 
 ## 🚀 发版与同步流程
 
@@ -302,13 +305,14 @@ git push "https://x-access-token:<令牌>@github.com/Robot1937/LiteOSD.git" main
 | 现象 | 原因与解决 |
 | --- | --- |
 | `ld: cannot open output file …\xc9\xf1…` / `file format not recognized` | GNU ld 不认中文路径 → 用 `build.bat`（`subst X:`）或从 `X:\` 编译 |
+| 启动报「应用程序无法启动，因为应用程序的并行配置不正确」 | Rust 1.101+ 的 windows-gnu 可能链宿主机 UCRT，引入不存在的 `api-ms-win-crt-private-l1-1-0.dll`；`build.bat` 已设 `RUSTFLAGS=-C link-self-contained=yes`（或用 MSVCRT 版 MinGW）|
 | `dlltool.exe: program not found` | 旧方案依赖 windows-sys 时的报错；本项目现已零依赖，出现说明引入了需要 raw-dylib 的 crate，改用 `#[link]` 手写 |
 | 后台服务压制勾选后提示「操作失败」 | 候选服务未运行或停止失败不算失败；检查 `%LOCALAPPDATA%\LiteOSDoost_status.txt`、`service_ledger.txt` 和 UAC 是否被取消；`taskkill /F /IM LiteOSD.exe` 会连同辅助进程一起结束，重启后服务会自动恢复 |
 | 切换独显直连/超频提示「需要权限」 | 从 `subst` 盘符运行导致提权进程找不到 exe；复制到真实路径或安装版再试；或 UAC 被取消 |
 | 打开托盘菜单后内存暴涨 30+ MB | IME（搜狗等）注入；确认 `disable_ime()` 在 `tray::add` 之后、菜单首次弹出之前被调用 |
 | Gitee 简介/Release 说明乱码 | 中文经 Windows curl 变 GBK；用 Python UTF-8 重新 PATCH（仓库简介用 `PATCH /repos/{owner}/{repo}` 且需带 `name` 参数；空仓库必须先推代码才能设公开）|
 | 改了 exe 编译失败 `failed to remove file` | 旧进程还在跑 → 先 `taskkill /IM LiteOSD.exe /F` 再编译 |
-| 测试完硬件状态不对 | 还原：EC 模式写回 3 / 风扇全速命令 15 / `--elev-oc=1` 恢复超频 / `--elev-dgpu=1` 恢复独显直连；检查 `HKCU\Software\LiteOSD` 各值 |
+| 测试完硬件状态不对 | 还原：EC 模式写回 3 / 风扇全速命令 15 / `--elev-oc=1` 恢复超频 / `--elev-dgpu=1` 恢复独显直连；ITS 机型用 `--elev-its=2` 恢复智能并核对 `ITS_CurrentSettingV=0` 与 `ActiveOverlayAcPowerScheme`；检查 `HKCU\Software\LiteOSD` 各值 |
 
 ---
 

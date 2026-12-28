@@ -272,6 +272,7 @@ pub const SC_MANAGER_CONNECT: u32 = 0x0001;
 pub const SERVICE_QUERY_STATUS: u32 = 0x0004;
 pub const SERVICE_START: u32 = 0x0010;
 pub const SERVICE_STOP: u32 = 0x0020;
+pub const SERVICE_USER_DEFINED_CONTROL: u32 = 0x0100;
 pub const SERVICE_CONTROL_STOP: u32 = 1;
 pub const SERVICE_STOPPED: u32 = 1;
 pub const SERVICE_STOP_PENDING: u32 = 3;
@@ -342,6 +343,7 @@ pub const ERROR_FILE_NOT_FOUND: u32 = 2;
 pub const ERROR_ALREADY_EXISTS: u32 = 183;
 
 pub const HKEY_CURRENT_USER: HANDLE = (-2147483647isize) as HANDLE;
+pub const HKEY_LOCAL_MACHINE: HANDLE = (-2147483646isize) as HANDLE;
 pub const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: *mut c_void = -4isize as *mut c_void;
 
 pub const SEE_MASK_NOCLOSEPROCESS: u32 = 0x40;

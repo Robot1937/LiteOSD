@@ -9,7 +9,7 @@
 
 - **定位**：轻量 OSD（Caps/Num Lock、输入法中英文）+ 神舟/联想性能模式调度，单文件 exe + Inno Setup 安装包
 - **技术栈**：Rust 2021（edition 2021），目标 `x86_64-pc-windows-gnu`，**零第三方 crate**，Win32 FFI 全手写
-- **实测平台**：神舟 HBE6S（EC + UEFI SaSetup + NVAPI + Windows 11）；联想分支（WMI `LENOVO_GAMEZONE_DATA`）仅链路自检，缺真机
+- **实测平台**：神舟 HBE6S（EC + UEFI SaSetup + NVAPI + Windows 11）；联想 ThinkBook 16 G8 IRL（21SH，ITS 调度服务）真机实测；拯救者分支（WMI `LENOVO_GAMEZONE_DATA`）仅链路自检，缺真机
 - **仓库**：
   - GitHub：https://github.com/Robot1937/LiteOSD
   - Gitee：https://gitee.com/robot1937/LiteOSD
@@ -20,11 +20,11 @@
 ## 2. 硬性约束（不可违反）
 
 1. **零第三方依赖**：`Cargo.toml` 不新增任何 crate。系统库能链接的（`user32/kernel32/gdi32/shell32/advapi32`）放 `src/win.rs` 手写声明；其余（`gdiplus.dll`、`powrprof.dll`、`imm32.dll`、`nvapi64.dll`）一律运行时 `LoadLibraryW` + `GetProcAddress` 动态解析。
-2. **极低占用**：空闲 CPU 接近 0 ms、工作集 < 0.5 MB。不得新增常驻轮询线程或高频定时器，优先事件驱动；OSD 隐藏、菜单关闭后必须 `trim_working_set()`。当前并发模型只有：UI 主线程 + 2s watcher 线程 + 一次性提权辅助进程（`--elev-dgpu` / `--elev-oc`）+ 后台服务压制开启期间存活的提权辅助进程（`--elev-boost-host`，关闭/退出/主进程结束时恢复服务并退出）。
+2. **极低占用**：空闲 CPU 接近 0 ms、工作集 < 0.5 MB。不得新增常驻轮询线程或高频定时器，优先事件驱动；OSD 隐藏、菜单关闭后必须 `trim_working_set()`。当前并发模型只有：UI 主线程 + 2s watcher 线程 + 一次性提权辅助进程（`--elev-dgpu` / `--elev-oc` / `--elev-its`）+ 后台服务压制开启期间存活的提权辅助进程（`--elev-boost-host`，关闭/退出/主进程结束时恢复服务并退出）。
 3. **禁止删除 `disable_ime()`**：`ImmDisableIME` / `ImmDisableTextFrameService` / `ImmAssociateContextEx` 用于防止搜狗等输入法因菜单置前台向本进程注入 ~35 MB。任何新增需要置前台的窗口也要解绑 IME 上下文。
 4. **禁止在本进程加载/调用 IME、TSF 探测输入法**（`ImmGetContext`、`ITfThreadMgr` 等会诱发注入）。只能用 `src/ime.rs` 的跨进程只读方案。
 5. **所有硬件/系统写入必须回读校验**：EC 模式/风扇、NVAPI 超频、UEFI 独显直连、联想 WMI 模式都要读回确认；失败要提示并保持/恢复原状（极客开启失败需回滚风扇与模式，超频关闭失败要回滚）。
-6. **权限边界**：独显直连、超频只能走提权辅助进程（`elevate_run` + `try_elevated_mode` + `--elev-dgpu` / `--elev-oc`），后台服务压制同样走提权辅助进程（`elevate_spawn` + `--elev-boost-host=<主进程PID>`，开启期间存活，关闭/退出/主进程结束时恢复服务并退出），只暂停/恢复服务运行状态、不改启动类型，必须落盘账本并在重启后失效，常驻进程保持普通权限；用户取消 UAC 弹 `Toast::NeedAdmin`。**提权后的进程看不到 `subst` 虚拟盘**，提权功能测试必须用真实路径或安装版。
+6. **权限边界**：独显直连、超频只能走提权辅助进程（`elevate_run` + `try_elevated_mode` + `--elev-dgpu` / `--elev-oc`），联想 ITS 模式写入同样走提权辅助进程（`--elev-its=<档位>`，普通权限只读取寄存器；恢复时若 UAC 被取消静默忽略、菜单操作弹 `Toast::NeedAdmin`），后台服务压制同样走提权辅助进程（`elevate_spawn` + `--elev-boost-host=<主进程PID>`，开启期间存活，关闭/退出/主进程结束时恢复服务并退出），只暂停/恢复服务运行状态、不改启动类型，必须落盘账本并在重启后失效，常驻进程保持普通权限；用户取消 UAC 弹 `Toast::NeedAdmin`。**提权后的进程看不到 `subst` 虚拟盘**，提权功能测试必须用真实路径或安装版。
 7. **神舟狂暴/极客不设电源适配器门控**（v1.4.1 起放开，靠 EC 回读判断是否被固件接受）；联想性能/极客仍按 LLT 规则要求接通电源（`≥3` 且 `!ac_connected()` → `Blocked` Toast）。
 8. **全部用户可见文案必须中英双语**：
    - 菜单/托盘提示用 `lang::t("中文", "English")`；
@@ -63,7 +63,8 @@ build.bat                         # 自动 subst X: 映射 ASCII 盘符后 cargo
 | `src/ec.rs` | 神舟 EC：性能模式 + 风扇全速 |
 | `src/dgpu.rs` | 神舟独显直连：UEFI `SaSetup` 读写 + 显示适配器推断 |
 | `src/nvapi.rs` | 神舟超频：NVAPI `Get/SetPstates20` |
-| `src/wmi.rs` | 联想性能模式：极简 WMI COM 客户端（手写 vtable）|
+| `src/wmi.rs` | 联想拯救者性能模式：极简 WMI COM 客户端（手写 vtable）|
+| `src/its.rs` | 联想 ITS 调度服务模式（ThinkBook / IdeaPad 等）：读 `LenovoProcessManagement` 寄存器 + 提权发送服务控制码并回读 |
 | `src/power.rs` | Windows 电源模式 overlay 联动 |
 | `src/ime.rs` | 输入法中英文状态只读探测 |
 | `src/lang.rs` | 界面语言（中文/English）全局开关、系统默认判断、文案选择 |
@@ -111,11 +112,17 @@ build.bat                         # 自动 subst X: 映射 ASCII 盘符后 cargo
 - `nvapi64.dll` + `nvapi_QueryInterface`：Initialize `0x0150E828`、EnumPhysicalGPUs `0xE5AC921F`、GetPstates20 `0x6FF81213`、SetPstates20 `0x0F4DAE6B`。
 - 结构 0x1cf8 字节 / 版本 `0x31CF8`；域 `+0x1C`（0 核心 / 4 显存），值 `+0x28` kHz（核心 100000 / 显存 400000）；Get 读核心 `+0x28`、显存 `+0x54`；写入需管理员（非管理员返回 -137）；状态一律用 GetPstates20 回读。
 
-### 联想 WMI（`src/wmi.rs`）
+### 联想 WMI（`src/wmi.rs`，拯救者）
 - `root\WMI` 查询 `LENOVO_GAMEZONE_DATA`；`GetSmartFanMode` / `SetSmartFanMode(Data)`（VT_I4）/ `IsSupportSmartFan`。
 - vtable 索引按 `wbemcli.idl`：`IWbemServices` ExecQuery=20、ExecMethod=24（GetObject=6）；`IWbemClassObject` Get=4 / Put=5 / SpawnInstance=15 / GetMethod=19；`IEnumWbemClassObject::Next=4`。
 - `IWbemClassObject::GetMethod` 只能对类对象调用（实例对象不支持，会直接失败）；无入参方法 `ppInSignature` 可为 NULL，此时 `ExecMethod` 的入参传 NULL；`Data` 可能为 `VT_BOOL`/`VT_I4` 等，需兼容。支持判定不能只看 `IsSupportSmartFan`，`GetSmartFanMode` 读到 1..4 同样视为支持；启动时 WMI 可能未就绪，需重试并允许打开菜单时懒识别。
 - 安静→性能过渡规避：当前为 1 且目标 3 时先写 2 等 500ms 再写 3；写入后最多 3×120ms 回读校验。
+
+### 联想 ITS（`src/its.rs`，ThinkBook / IdeaPad / YOGA 等）
+- 识别：拯救者 WMI 不可用时检查 `HKLM\SYSTEM\CurrentControlSet\Services\LenovoProcessManagement\Performance\PowerSlider`：`Version≥8192`、存在 `ITS_FN_Capability`、服务 `LenovoProcessManagement` 运行中 → 启用 ITS 后端（菜单档位 2 显示「智能模式 / Smart Mode」）。
+- 读取：`ITS_FN_Capability & 0x10` 时读 `ITS_CurrentSettingV`，否则读 `ITS_CurrentSetting`；0=智能 1=安静 3=性能 4=极客（内部档位 2/1/3/4）。
+- 写入：提权辅助进程 `--elev-its=<内部档位>`，`OpenServiceW(SERVICE_USER_DEFINED_CONTROL=0x0100)` + `ControlService` 发 163(智能)/164(安静)/165(性能)/172(极客)；每 200ms 轮询寄存器最多 3 秒回读校验，失败回滚原档位。**`0x0040` 是 PauseContinue，不是 UserDefinedControl**。
+- 电源模式：调度服务自带 Windows overlay 双向联动（安静→最佳能效 `961cc777…`、性能/极客→最佳性能 `ded574b5…`、智能→平衡全 0），ITS 后端**不要**调用 `power::sync_lenovo`，否则会把模式反向拉回智能。
 
 ### Windows 电源模式联动（`src/power.rs`）
 - 动态解析 `powrprof.dll!PowerSetActiveOverlayScheme(GUID)`（按值传 16 字节 GUID，成功返回 0）；缺失时静默跳过。
@@ -194,6 +201,7 @@ build.bat                         # 自动 subst X: 映射 ASCII 盘符后 cargo
 12. 显示语言：删除 `Lang` 启动跟随系统（中文系统→中文，其余→English）；菜单切 English 弹 `Language / English` 并持久化；中文恢复
 13. 输入法中英文 OSD：Shift 单按 / Ctrl+Space / Win+Space 在中文/英文间切换，每次均立刻弹对应 OSD（连续多次不漏），中英文界面均不溢出
 14. 后台服务压制：菜单勾选后提权弹「服务压制 / 后台服务已暂停」，原本运行的候选服务变为 Stopped 且生成账本；取消勾选、退出程序、强杀主进程后服务自动恢复、辅助进程退出、账本删除；中英文 OSD 不溢出
+15. 联想 ITS 机型：菜单「联想电脑性能模式」可用（安静/智能/性能/极客）；`Ctrl+Alt+Q` 回读 `ITS_CurrentSettingV` 与 `LastLenovoMode` 一致；中英 OSD「智能模式 / Smart Mode」不溢出；电源 overlay 原生联动；测试后 `--elev-its=2` 还原智能模式
 
 ---
 
@@ -237,7 +245,9 @@ build.bat                         # 自动 subst X: 映射 ASCII 盘符后 cargo
 - **UEFI GUID**：`Get/SetFirmwareEnvironmentVariableW` 的 Unicode `lpGuid` 传字符串不是二进制。
 - **WMI vtable**：索引对照 `wbemcli.idl` 核对，不要凭直觉。
 - **Ime OSD 缓存错位**：单次延迟查询 + 纯缓存判断会在启动偏差/延迟/鼠标切换后失效，表现为「按两次 Shift 才显示」；保持基准采样 + 8×70ms 窗口 + watcher 校准。
-- **Windows 电源模式**：只作用于当前供电状态对应 overlay；`PowerSetActiveOverlayScheme` 缺失时静默跳过。
+- **Windows 电源模式**：只作用于当前供电状态对应 overlay；`PowerSetActiveOverlayScheme` 缺失时静默跳过。联想 ITS 机型由 LenovoProcessManagement 原生联动，不要再覆盖。
+- **联想 ITS 控制码**：`OpenServiceW` 打开服务必须用 `SERVICE_USER_DEFINED_CONTROL=0x0100`；`0x0040` 是 `SERVICE_PAUSE_CONTINUE`，会导致 `ControlService` 失败。
+- **Rust 1.101+ UCRT 链接**：windows-gnu 默认可能链宿主机 UCRT，引入不存在的 `api-ms-win-crt-private-l1-1-0.dll`，启动报「并行配置不正确」；`build.bat` 已设 `RUSTFLAGS=-C link-self-contained=yes`。
 - **GitHub 凭据**：Windows 凭据管理器必须只留一条 github.com 凭据（重复会导致 GCM 弹选择账户窗口）；现用 Fine-grained PAT（仅 LiteOSD 仓库 Contents 读写）。
 - **GitHub 网络**：代理节点偶发切换导致 SSL EOF/超时，重试即可；推送/API 都需带 `https_proxy=http://127.0.0.1:7897`。
 - **Gitee 中文乱码**：不要用 curl 命令行直接传中文；用 Python `urllib` UTF-8。

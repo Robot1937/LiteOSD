@@ -64,6 +64,8 @@ pub enum Toast {
     Oc(bool),
     /// 联想性能模式：1=安静 2=均衡 3=性能 4=自定义
     LenovoMode(u8),
+    /// 联想 ITS 智能模式（自动，ThinkBook 等）
+    LenovoSmart,
     /// 联想性能模式需接通电源
     LenovoBlocked,
     /// 极客模式（狂暴 + 风扇全速 + 超频，联想为 SmartFanMode 4）
@@ -180,6 +182,15 @@ fn look(toast: Toast) -> Look {
             glyph_px: 27.0,
             title: lang::t("均衡模式", "Balanced"),
             subtitle: lang::t("智能均衡", "Smart Balance"),
+            badge: COL_MODE_GAMING,
+            badge_text: COL_ON_BADGE_TEXT,
+            sub: COL_MODE_GAMING_SUB,
+        },
+        Toast::LenovoSmart => Look {
+            glyph: lang::t("智", "A"),
+            glyph_px: 27.0,
+            title: lang::t("智能模式", "Smart Mode"),
+            subtitle: lang::t("自动调度", "Auto Tuning"),
             badge: COL_MODE_GAMING,
             badge_text: COL_ON_BADGE_TEXT,
             sub: COL_MODE_GAMING_SUB,

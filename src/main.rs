@@ -6,6 +6,7 @@ mod dgpu;
 mod ec;
 mod gp;
 mod ime;
+mod its;
 mod lang;
 mod nvapi;
 mod osd;
@@ -70,6 +71,8 @@ static SHIFT_TAP: AtomicBool = AtomicBool::new(false);
 static BOOST_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// 联想平台是否已识别（支持启动后延迟识别，watcher 据此轮询联想模式）
 static LENOVO_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// 联想后端是否为 ITS 调度服务（false = 拯救者 WMI SmartFan）
+static LENOVO_ITS: AtomicBool = AtomicBool::new(false);
 
 fn post_ime_check() {
     let hwnd = MAIN_HWND.load(Ordering::Relaxed) as HWND;
@@ -230,6 +233,10 @@ fn try_elevated_mode() -> Option<i32> {
             let on = v == "1";
             return Some(if nvapi::set_oc(on).is_ok() { 0 } else { 2 });
         }
+        if let Some(v) = arg.strip_prefix("--elev-its=") {
+            let mode = v.parse::<u8>().unwrap_or(0);
+            return Some(if its::apply(mode) { 0 } else { 2 });
+        }
         if let Some(v) = arg.strip_prefix(boost::HOST_ARG_PREFIX) {
             let ppid = v.parse::<u32>().unwrap_or(0);
             return Some(boost::run_host(ppid));
@@ -238,22 +245,56 @@ fn try_elevated_mode() -> Option<i32> {
     None
 }
 
-/// 联想性能模式写入（含 LLT 的安静→性能 过渡规避），成功回读校验。
-fn apply_lenovo_raw(target: u8) -> bool {
+enum LenovoWrite {
+    Ok,
+    Failed,
+    NeedAdmin,
+}
+
+fn lenovo_get_mode(its: bool) -> Option<u8> {
+    if its {
+        its::get_mode()
+    } else {
+        wmi::lenovo_get_mode()
+    }
+}
+
+/// 平台识别：优先拯救者 WMI SmartFan；不可用时尝试联想 ITS 调度服务（ThinkBook 等）。
+/// 返回 (是否 ITS 后端, 当前模式)。
+fn detect_lenovo() -> Option<(bool, Option<u8>)> {
+    if let Some((true, mode)) = wmi::lenovo_state() {
+        return Some((false, mode));
+    }
+    if its::available() {
+        return Some((true, its::get_mode()));
+    }
+    None
+}
+
+/// 联想性能模式写入，成功回读校验。
+fn apply_lenovo_raw(its: bool, target: u8) -> LenovoWrite {
+    if its {
+        return match crate::elevate_run(&format!("--elev-its={}", target)) {
+            Some(0) => LenovoWrite::Ok,
+            Some(_) => LenovoWrite::Failed,
+            None => LenovoWrite::NeedAdmin,
+        };
+    }
+    // 拯救者 WMI：含 LLT 的安静→性能 过渡规避
     if target == 3 && wmi::lenovo_get_mode() == Some(1) {
         let _ = wmi::lenovo_set_mode(2);
         std::thread::sleep(Duration::from_millis(500));
     }
     if !wmi::lenovo_set_mode(target) {
-        return false;
+        return LenovoWrite::Failed;
     }
     for _ in 0..3 {
         std::thread::sleep(Duration::from_millis(120));
         if wmi::lenovo_get_mode() == Some(target) {
-            return true;
+            return LenovoWrite::Ok;
         }
     }
-    false
+    LenovoWrite::Failed
 }
 
 pub struct App {
@@ -264,6 +305,7 @@ pub struct App {
     taskbar_created_msg: u32,
     hasee: bool,
     lenovo: Cell<bool>,
+    lenovo_its: Cell<bool>,
     oc_on: Cell<bool>,
     dgpu_on: Cell<bool>,
     fan_full: Cell<bool>,
@@ -308,25 +350,38 @@ impl App {
         self.apply_mode(next);
     }
 
+    fn show_lenovo_toast(&self, target: u8) {
+        let toast = if self.lenovo_its.get() && target == 2 {
+            Toast::LenovoSmart
+        } else {
+            Toast::LenovoMode(target)
+        };
+        self.osd.borrow_mut().show(toast);
+    }
+
     fn apply_lenovo_mode(&self, target: u8) {
         if target >= 3 && !ac_connected() {
             let toast = if target == 4 { Toast::GeekBlocked } else { Toast::LenovoBlocked };
             self.osd.borrow_mut().show(toast);
             return;
         }
-        if apply_lenovo_raw(target) {
-            KNOWN_LENOVO.store(target, Ordering::Relaxed);
-            settings::save_lenovo_mode(target);
-            power::sync_lenovo(target);
-            self.osd.borrow_mut().show(Toast::LenovoMode(target));
-        } else {
-            self.osd.borrow_mut().show(Toast::OpFailed);
+        match apply_lenovo_raw(self.lenovo_its.get(), target) {
+            LenovoWrite::Ok => {
+                KNOWN_LENOVO.store(target, Ordering::Relaxed);
+                settings::save_lenovo_mode(target);
+                if !self.lenovo_its.get() {
+                    power::sync_lenovo(target);
+                }
+                self.show_lenovo_toast(target);
+            }
+            LenovoWrite::Failed => self.osd.borrow_mut().show(Toast::OpFailed),
+            LenovoWrite::NeedAdmin => self.osd.borrow_mut().show(Toast::NeedAdmin),
         }
     }
 
-    /// 联想：安静 → 均衡 → 性能 → 安静；未接电源时跳过性能。
+    /// 联想：安静 → 均衡/智能 → 性能 → 安静；未接电源时跳过性能。
     fn cycle_lenovo_mode(&self) {
-        let cur = wmi::lenovo_get_mode().unwrap_or_else(|| KNOWN_LENOVO.load(Ordering::Relaxed));
+        let cur = lenovo_get_mode(self.lenovo_its.get()).unwrap_or_else(|| KNOWN_LENOVO.load(Ordering::Relaxed));
         let ac = ac_connected();
         let mut next = if (1..=2).contains(&cur) { cur + 1 } else { 1 };
         if next >= 3 && !ac {
@@ -538,10 +593,15 @@ impl App {
     fn build_lenovo_menu(&self, sub: HMENU) {
         unsafe {
             let mark = |on: bool| MF_STRING | if on { MF_CHECKED } else { 0 };
-            let cur = wmi::lenovo_get_mode().unwrap_or_else(|| KNOWN_LENOVO.load(Ordering::Relaxed));
+            let its = self.lenovo_its.get();
+            let cur = lenovo_get_mode(its).unwrap_or_else(|| KNOWN_LENOVO.load(Ordering::Relaxed));
             let ac = ac_connected();
             let quiet = wide(lang::t("安静模式", "Quiet Mode"));
-            let balance = wide(lang::t("均衡模式", "Balanced Mode"));
+            let mid = wide(if its {
+                lang::t("智能模式", "Smart Mode")
+            } else {
+                lang::t("均衡模式", "Balanced Mode")
+            });
             let perf_label = if ac {
                 lang::t("性能模式", "Performance Mode")
             } else {
@@ -549,7 +609,7 @@ impl App {
             };
             let perf = wide(perf_label);
             AppendMenuW(sub, mark(cur == 1), ID_LENOVO_QUIET as usize, quiet.as_ptr());
-            AppendMenuW(sub, mark(cur == 2), ID_LENOVO_BALANCE as usize, balance.as_ptr());
+            AppendMenuW(sub, mark(cur == 2), ID_LENOVO_BALANCE as usize, mid.as_ptr());
             AppendMenuW(sub, mark(cur == 3) | if ac { 0 } else { MF_GRAYED }, ID_LENOVO_PERF as usize, perf.as_ptr());
             let geek_label = if ac {
                 lang::t("极客模式", "Geek Mode")
@@ -562,15 +622,15 @@ impl App {
     }
 
     fn show_menu(&self) {
-        // 启动时 WMI 未就绪导致的漏识别：打开菜单时再尝试一次
+        // 启动时 WMI/调度服务未就绪导致的漏识别：打开菜单时再尝试一次
         if !self.hasee && !self.lenovo.get() {
-            if let Some((supported, mode)) = wmi::lenovo_state() {
-                if supported {
-                    self.lenovo.set(true);
-                    LENOVO_ACTIVE.store(true, Ordering::Relaxed);
-                    if let Some(m) = mode {
-                        KNOWN_LENOVO.store(m, Ordering::Relaxed);
-                    }
+            if let Some((is_its, mode)) = detect_lenovo() {
+                self.lenovo.set(true);
+                self.lenovo_its.set(is_its);
+                LENOVO_ACTIVE.store(true, Ordering::Relaxed);
+                LENOVO_ITS.store(is_its, Ordering::Relaxed);
+                if let Some(m) = mode {
+                    KNOWN_LENOVO.store(m, Ordering::Relaxed);
                 }
             }
         }
@@ -739,7 +799,7 @@ unsafe extern "system" fn main_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
         WM_LENOVO_CHANGED => {
             let mode = wparam as u8;
             if (1..=4).contains(&mode) {
-                app.osd.borrow_mut().show(Toast::LenovoMode(mode));
+                app.show_lenovo_toast(mode);
             }
             0
         }
@@ -898,7 +958,8 @@ fn restore_last_mode(app: &App) {
 }
 
 fn restore_last_lenovo_mode(app: &App) {
-    let current = wmi::lenovo_get_mode();
+    let its = app.lenovo_its.get();
+    let current = lenovo_get_mode(its);
     KNOWN_LENOVO.store(current.unwrap_or(0), Ordering::Relaxed);
     let Some(saved) = settings::load_lenovo_mode() else {
         return;
@@ -911,10 +972,12 @@ fn restore_last_lenovo_mode(app: &App) {
         app.osd.borrow_mut().show(toast);
         return;
     }
-    if apply_lenovo_raw(saved) {
+    if let LenovoWrite::Ok = apply_lenovo_raw(its, saved) {
         KNOWN_LENOVO.store(saved, Ordering::Relaxed);
-        power::sync_lenovo(saved);
-        app.osd.borrow_mut().show(Toast::LenovoMode(saved));
+        if !its {
+            power::sync_lenovo(saved);
+        }
+        app.show_lenovo_toast(saved);
     }
 }
 
@@ -968,11 +1031,15 @@ fn start_mode_watcher(hwnd: HWND, hasee: bool) {
             }
         }
         if LENOVO_ACTIVE.load(Ordering::Relaxed) {
-            if let Some(mode) = wmi::lenovo_get_mode() {
+            let its = LENOVO_ITS.load(Ordering::Relaxed);
+            if let Some(mode) = lenovo_get_mode(its) {
                 if mode != KNOWN_LENOVO.load(Ordering::Relaxed) {
                     KNOWN_LENOVO.store(mode, Ordering::Relaxed);
                     settings::save_lenovo_mode(mode);
-                    power::sync_lenovo(mode);
+                    // ITS 机型由 LenovoProcessManagement 自带 Windows 电源模式双向联动，不能再覆盖
+                    if !its {
+                        power::sync_lenovo(mode);
+                    }
                     unsafe { PostMessageW(main_hwnd as HWND, WM_LENOVO_CHANGED, mode as usize, 0) };
                 }
             }
@@ -1019,16 +1086,16 @@ fn main() {
         // 平台识别：能访问神舟 EC 端口驱动则为神舟；否则探测联想 WMI 接口。
         let hasee = ec::get_mode().is_some();
         let mut lenovo = false;
+        let mut lenovo_its = false;
         let mut lenovo_initial: Option<u8> = None;
         if !hasee {
-            // 开机自启时 WMI 提供程序可能尚未就绪，失败短暂重试；仍失败则在打开菜单时再懒检测
+            // 开机自启时 WMI/调度服务可能尚未就绪，失败短暂重试；仍失败则在打开菜单时再懒检测
             for attempt in 0..3 {
-                if let Some((supported, mode)) = wmi::lenovo_state() {
-                    if supported {
-                        lenovo = true;
-                        lenovo_initial = mode;
-                        break;
-                    }
+                if let Some((is_its, mode)) = detect_lenovo() {
+                    lenovo = true;
+                    lenovo_its = is_its;
+                    lenovo_initial = mode;
+                    break;
                 }
                 if attempt < 2 {
                     std::thread::sleep(Duration::from_millis(250));
@@ -1039,6 +1106,7 @@ fn main() {
             KNOWN_LENOVO.store(lenovo_initial.unwrap_or(0), Ordering::Relaxed);
         }
         LENOVO_ACTIVE.store(lenovo, Ordering::Relaxed);
+        LENOVO_ITS.store(lenovo_its, Ordering::Relaxed);
 
         let cls = wide("LiteOsdMain");
         let wc = WNDCLASSEXW {
@@ -1084,6 +1152,7 @@ fn main() {
             taskbar_created_msg: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
             hasee,
             lenovo: Cell::new(lenovo),
+            lenovo_its: Cell::new(lenovo_its),
             oc_on: Cell::new(false),
             dgpu_on: Cell::new(false),
             fan_full: Cell::new(false),
